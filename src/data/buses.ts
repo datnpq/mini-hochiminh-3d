@@ -152,5 +152,48 @@ export const BUS_ROUTES: TransitRoute[] = [
       { coord: [106.6615, 10.7528], altitude: 1 },
       { coord: [106.6525, 10.7510], altitude: 1 }
     ]
+  },
+  {
+    id: 'bus-city01',
+    code: 'DL01',
+    kind: 'bus',
+    name: {
+      vi: 'Xe buýt 2 tầng Hop-on Hop-off Sài Gòn (DL01)',
+      en: 'Saigon Hop-on Hop-off Double-Decker (DL01)'
+    },
+    operator: {
+      vi: 'Saigon City Sightseeing • Xe 2 tầng mui trần',
+      en: 'Saigon City Sightseeing • Open-Top Double Decker'
+    },
+    color: '#d9381e',
+    accentColor: '#f2b705',
+    headwaySec: 600,
+    startHour: 8,
+    endHour: 22.5,
+    cruiseSpeedKmh: 22,
+    dwellSec: 30,
+    stations: [
+      { id: 'dl-01', code: 'DL-1', name: { vi: 'Nhà hát Thành phố', en: 'Saigon Opera House' }, coord: [106.7032, 10.7766], altitude: 1, elevationType: 'ground', lineIds: ['bus-city01'] },
+      { id: 'dl-02', code: 'DL-2', name: { vi: 'Phố đi bộ Nguyễn Huệ', en: 'Nguyen Hue Walking St.' }, coord: [106.7042, 10.7740], altitude: 1, elevationType: 'ground', lineIds: ['bus-city01'] },
+      { id: 'dl-03', code: 'DL-3', name: { vi: 'Bến Bạch Đằng', en: 'Bach Dang Pier' }, coord: [106.7062, 10.7732], altitude: 1, elevationType: 'ground', lineIds: ['bus-city01'] },
+      { id: 'dl-04', code: 'DL-4', name: { vi: 'Chợ Bến Thành', en: 'Ben Thanh Market' }, coord: [106.6980, 10.7720], altitude: 1, elevationType: 'ground', lineIds: ['bus-city01'] },
+      { id: 'dl-05', code: 'DL-5', name: { vi: 'Dinh Độc Lập', en: 'Independence Palace' }, coord: [106.6956, 10.7772], altitude: 1, elevationType: 'ground', lineIds: ['bus-city01'] },
+      { id: 'dl-06', code: 'DL-6', name: { vi: 'Nhà thờ Đức Bà & Bưu điện TP', en: 'Notre-Dame & Central Post Office' }, coord: [106.6992, 10.7798], altitude: 1, elevationType: 'ground', lineIds: ['bus-city01'] }
+    ],
+    path: [
+      { coord: [106.7032, 10.7766], altitude: 1 },
+      { coord: [106.7024, 10.7755], altitude: 1 },
+      { coord: [106.7042, 10.7740], altitude: 1 },
+      { coord: [106.7062, 10.7732], altitude: 1 },
+      { coord: [106.7045, 10.7708], altitude: 1 },
+      { coord: [106.7008, 10.7706], altitude: 1 },
+      { coord: [106.6980, 10.7720], altitude: 1 },
+      { coord: [106.6954, 10.7748], altitude: 1 },
+      { coord: [106.6956, 10.7772], altitude: 1 },
+      { coord: [106.6974, 10.7792], altitude: 1 },
+      { coord: [106.6992, 10.7798], altitude: 1 },
+      { coord: [106.7018, 10.7784], altitude: 1 },
+      { coord: [106.7032, 10.7766], altitude: 1 }
+    ]
   }
 ];

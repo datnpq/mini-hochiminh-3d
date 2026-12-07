@@ -20,6 +20,14 @@ export default defineConfig({
   },
   build: {
     target: 'es2022',
-    sourcemap: false
+    sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          maplibre: ['maplibre-gl'],
+          three: ['three']
+        }
+      }
+    }
   }
 });

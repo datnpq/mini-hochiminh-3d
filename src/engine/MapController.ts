@@ -13,6 +13,7 @@ import type {
   TransitRoute
 } from '../types';
 import type { PlayerPose } from './PlayerController';
+import type { StationDeparture } from './Simulator';
 import { ThreeTransitLayer } from './ThreeLayer';
 
 const STYLE_DAY = 'https://tiles.openfreemap.org/styles/liberty';
@@ -27,29 +28,46 @@ export class MapController {
   private lang: Lang = 'vi';
   private visibility: LayerVisibility;
   private onVehicleSelect: (vehicle: ActiveVehicle | null) => void;
+  private getDepartures?: (stationId: string) => StationDeparture[];
   private stationPopup?: maplibregl.Popup;
   private styleLoaded = false;
 
   constructor(
     container: HTMLElement,
     initialVisibility: LayerVisibility,
-    onVehicleSelect: (vehicle: ActiveVehicle | null) => void
+    onVehicleSelect: (vehicle: ActiveVehicle | null) => void,
+    getDepartures?: (stationId: string) => StationDeparture[]
   ) {
     this.visibility = { ...initialVisibility };
     this.onVehicleSelect = onVehicleSelect;
+    this.getDepartures = getDepartures;
     this.threeLayer = new ThreeTransitLayer();
+
+    const hashView = MapController.parseUrlHash();
 
     this.map = new maplibregl.Map({
       container,
       style: STYLE_DAY,
-      center: [106.706, 10.785],
-      zoom: 13.4,
-      pitch: 58,
-      bearing: -24,
+      center: hashView?.center ?? [106.706, 10.785],
+      zoom: hashView?.zoom ?? 13.4,
+      pitch: hashView?.pitch ?? 58,
+      bearing: hashView?.bearing ?? -24,
       maxPitch: 75,
       minZoom: 10.5,
       maxZoom: 18.5,
       canvasContextAttributes: { antialias: true }
+    });
+
+    // Keep URL hash synced on map move so users can share any exact camera view!
+    this.map.on('moveend', () => {
+      const c = this.map.getCenter();
+      const z = this.map.getZoom().toFixed(2);
+      const p = Math.round(this.map.getPitch());
+      const b = Math.round(this.map.getBearing());
+      const nextHash = `#${c.lat.toFixed(4)},${c.lng.toFixed(4)},${z},${p},${b}`;
+      if (window.location.hash !== nextHash) {
+        window.history.replaceState(null, '', nextHash);
+      }
     });
 
     this.map.addControl(
@@ -453,6 +471,26 @@ export class MapController {
     }
   }
 
+  private static parseUrlHash(): {
+    center: [number, number];
+    zoom: number;
+    pitch: number;
+    bearing: number;
+  } | null {
+    const raw = window.location.hash.replace(/^#/, '');
+    if (!raw) return null;
+    const parts = raw.split(',').map(Number);
+    if (parts.length < 3 || parts.some((n) => !Number.isFinite(n))) return null;
+    const [lat, lng, zoom, pitch = 58, bearing = -24] = parts;
+    if (lat < 10.2 || lat > 11.4 || lng < 106.1 || lng > 107.3) return null;
+    return {
+      center: [lng, lat],
+      zoom: Math.max(10.5, Math.min(18.5, zoom)),
+      pitch: Math.max(0, Math.min(75, pitch)),
+      bearing
+    };
+  }
+
   private showStationPopup(coord: [number, number], props: Record<string, string>): void {
     const name = this.lang === 'vi' ? props.nameVi : props.nameEn;
     const elevKey =
@@ -469,6 +507,35 @@ export class MapController {
         ? `<span class="popup-badge popup-badge-planned">${t(this.lang, 'plannedTag')}</span>`
         : '';
 
+    const deps = this.getDepartures ? this.getDepartures(props.id) : [];
+    const boardHtml =
+      deps.length > 0
+        ? `
+          <div class="dep-board">
+            <div class="dep-board-title">${this.lang === 'vi' ? 'CHUYẾN SẮP ĐẾN' : 'NEXT DEPARTURES'}</div>
+            ${deps
+              .slice(0, 3)
+              .map((d) => {
+                const etaStr =
+                  d.etaSec <= 15
+                    ? this.lang === 'vi'
+                      ? 'ĐANG ĐẾN'
+                      : 'NOW'
+                    : d.etaSec < 60
+                      ? `${d.etaSec}s`
+                      : `${Math.ceil(d.etaSec / 60)} ${this.lang === 'vi' ? 'phút' : 'min'}`;
+                return `
+                  <div class="dep-row">
+                    <span class="dep-dir">→ ${d.direction[this.lang]}</span>
+                    <span class="dep-eta">${etaStr}</span>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        `
+        : '';
+
     const html = `
       <div class="station-popup">
         <div class="station-popup-header">
@@ -479,6 +546,7 @@ export class MapController {
           <span class="popup-badge">${t(this.lang, elevKey)}</span>
           ${plannedBadge}
         </div>
+        ${boardHtml}
       </div>
     `;
 

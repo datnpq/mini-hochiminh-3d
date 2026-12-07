@@ -6,11 +6,13 @@ import type { PlayerPose } from './PlayerController';
 import {
   createAircraftMesh,
   createBusMesh,
+  createDoubleDeckerBusMesh,
   createMetroCarMesh,
   createPlayerCarMesh,
   createPlayerDroneMesh,
   createPlayerWalkerMesh,
-  createWaterbusMesh
+  createWaterbusMesh,
+  disposeVehicleObject
 } from './VehicleModels';
 
 const ORIGIN_LNG = 106.706;
@@ -38,6 +40,8 @@ export class ImmersiveWorld {
   private sunLight: THREE.DirectionalLight;
   private fog: THREE.FogExp2;
   private stars: THREE.Points;
+  private rainLines: THREE.LineSegments;
+  private rainEnabled = false;
   private waterMat: THREE.MeshStandardMaterial;
   private winMat: THREE.MeshStandardMaterial;
 
@@ -93,6 +97,11 @@ export class ImmersiveWorld {
     // Twinkling starfield dome for evening/night immersion
     this.stars = this.createStarfield();
     this.scene.add(this.stars);
+
+    // 3D Saigon Rain particle system (follows camera)
+    this.rainLines = this.createRainSystem();
+    this.rainLines.visible = false;
+    this.scene.add(this.rainLines);
 
     // Build 3D Saigon landmarks, river, avenues & procedural skyline
     const env = buildSaigon3DEnvironment(lngLatAltToWorld);
@@ -184,6 +193,37 @@ export class ImmersiveWorld {
     return group;
   }
 
+  private createRainSystem(): THREE.LineSegments {
+    const dropCount = 900;
+    const positions = new Float32Array(dropCount * 6);
+    for (let i = 0; i < dropCount; i++) {
+      const x = (Math.random() - 0.5) * 180;
+      const y = Math.random() * 110;
+      const z = (Math.random() - 0.5) * 180;
+      const idx = i * 6;
+      positions[idx] = x;
+      positions[idx + 1] = y;
+      positions[idx + 2] = z;
+      positions[idx + 3] = x - 0.6;
+      positions[idx + 4] = y - 4.2;
+      positions[idx + 5] = z - 0.4;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.LineBasicMaterial({
+      color: 0xbae6fd,
+      transparent: true,
+      opacity: 0.48
+    });
+    const lines = new THREE.LineSegments(geo, mat);
+    lines.frustumCulled = false;
+    return lines;
+  }
+
+  setRainEnabled(enabled: boolean): void {
+    this.rainEnabled = enabled;
+  }
+
   private bindEvents(): void {
     const canvas = this.renderer.domElement;
     canvas.addEventListener('mousedown', (e) => {
@@ -203,6 +243,34 @@ export class ImmersiveWorld {
       this.lastMouseY = e.clientY;
       this.lookYawOffset -= dx * 0.0045;
       this.lookPitchOffset = Math.max(-0.6, Math.min(0.7, this.lookPitchOffset - dy * 0.0035));
+    });
+
+    // Mobile & tablet touch swipe 360° look-around
+    canvas.addEventListener(
+      'touchstart',
+      (e) => {
+        if (!this.active || e.touches.length !== 1) return;
+        this.isDragging = true;
+        this.lastMouseX = e.touches[0].clientX;
+        this.lastMouseY = e.touches[0].clientY;
+      },
+      { passive: true }
+    );
+    canvas.addEventListener(
+      'touchmove',
+      (e) => {
+        if (!this.active || !this.isDragging || e.touches.length !== 1) return;
+        const dx = e.touches[0].clientX - this.lastMouseX;
+        const dy = e.touches[0].clientY - this.lastMouseY;
+        this.lastMouseX = e.touches[0].clientX;
+        this.lastMouseY = e.touches[0].clientY;
+        this.lookYawOffset -= dx * 0.0055;
+        this.lookPitchOffset = Math.max(-0.6, Math.min(0.7, this.lookPitchOffset - dy * 0.0045));
+      },
+      { passive: true }
+    );
+    canvas.addEventListener('touchend', () => {
+      this.isDragging = false;
     });
 
     window.addEventListener('resize', () => {
@@ -298,7 +366,10 @@ export class ImmersiveWorld {
 
     for (const [id, node] of this.vehicleNodes.entries()) {
       if (!activeIds.has(id)) {
-        for (const car of node.cars) this.vehicleRoot.remove(car);
+        for (const car of node.cars) {
+          this.vehicleRoot.remove(car);
+          disposeVehicleObject(car);
+        }
         this.vehicleNodes.delete(id);
       }
     }
@@ -316,6 +387,9 @@ export class ImmersiveWorld {
     if (v.kind === 'waterbus') return { cars: [createWaterbusMesh()] };
     if (v.kind === 'flight') {
       return { cars: [createAircraftMesh(v.color, v.accentColor ?? '#ffffff')] };
+    }
+    if (v.routeId === 'bus-city01') {
+      return { cars: [createDoubleDeckerBusMesh()] };
     }
     return { cars: [createBusMesh(v.color)] };
   }
@@ -428,6 +502,25 @@ export class ImmersiveWorld {
 
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
+
+    // Animate 3D Saigon rain streaks around the camera when raining (and above ground)
+    const showRain = this.rainEnabled && !isUnderground;
+    this.rainLines.visible = showRain;
+    if (showRain) {
+      this.rainLines.position.set(this.camPos.x, Math.max(0, this.camPos.y - 45), this.camPos.z);
+      const posAttr = this.rainLines.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const arr = posAttr.array as Float32Array;
+      for (let i = 0; i < arr.length; i += 6) {
+        arr[i + 1] -= 2.4;
+        arr[i + 4] -= 2.4;
+        if (arr[i + 1] < 0) {
+          arr[i + 1] = 110;
+          arr[i + 4] = 105.8;
+        }
+      }
+      posAttr.needsUpdate = true;
+    }
+
     this.renderer.render(this.scene, this.camera);
   }
 }

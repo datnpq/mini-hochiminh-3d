@@ -1,7 +1,7 @@
 import './styles/main.css';
 import { t } from './data/i18n';
 import { SimClock } from './engine/Clock';
-import { ImmersiveWorld } from './engine/ImmersiveWorld';
+import type { ImmersiveWorld } from './engine/ImmersiveWorld';
 import { LiveDataManager } from './engine/LiveData';
 import { MapController } from './engine/MapController';
 import { PlayerController, type ExploreMode } from './engine/PlayerController';
@@ -25,15 +25,37 @@ let themeMode: ThemeMode = 'auto';
 let visibility: LayerVisibility = { ...initialVisibility };
 let selectedVehicleId: string | null = null;
 let following = false;
+let rainEnabled = false;
+let rainManualOverride = false;
 let notifiedLiveOnce = false;
 let latestVehicles: ActiveVehicle[] = [];
 
 const clock = new SimClock();
 const simulator = new TransitSimulator();
 
+const mapContainer = document.getElementById('map')!;
+const immersiveContainer = document.getElementById('immersive')!;
+const hudContainer = document.getElementById('hud')!;
+
+// Lazy-loaded only when the user actually clicks "Khám phá" (saves a 2nd WebGL context on initial load!)
+let immersiveWorld: ImmersiveWorld | null = null;
+let immersiveLoading: Promise<ImmersiveWorld> | null = null;
+
+async function ensureImmersiveWorld(): Promise<ImmersiveWorld> {
+  if (immersiveWorld) return immersiveWorld;
+  if (!immersiveLoading) {
+    immersiveLoading = import('./engine/ImmersiveWorld').then(({ ImmersiveWorld: WorldClass }) => {
+      immersiveWorld = new WorldClass(immersiveContainer);
+      immersiveWorld.setRainEnabled(rainEnabled);
+      return immersiveWorld;
+    });
+  }
+  return immersiveLoading;
+}
+
 const player = new PlayerController({
   onExit: () => {
-    immersiveWorld.setActive(false);
+    immersiveWorld?.setActive(false);
     mapController.threeLayer.updatePlayer(null);
     hud.setState({ exploreMode: 'none' });
   },
@@ -46,27 +68,31 @@ const player = new PlayerController({
   }
 });
 
-const mapContainer = document.getElementById('map')!;
-const immersiveContainer = document.getElementById('immersive')!;
-const hudContainer = document.getElementById('hud')!;
-
-const immersiveWorld = new ImmersiveWorld(immersiveContainer);
-
-const mapController = new MapController(mapContainer, initialVisibility, (picked) => {
-  selectedVehicleId = picked ? picked.id : null;
-  if (!picked) {
-    following = false;
-    hud.setState({ following: false });
-  }
-  mapController.threeLayer.setSelectedVehicle(selectedVehicleId);
-});
+const mapController = new MapController(
+  mapContainer,
+  initialVisibility,
+  (picked) => {
+    selectedVehicleId = picked ? picked.id : null;
+    if (!picked) {
+      following = false;
+      hud.setState({ following: false });
+    }
+    mapController.threeLayer.setSelectedVehicle(selectedVehicleId);
+  },
+  (stationId) => simulator.getUpcomingDepartures(stationId, clock.getSeconds(), 3)
+);
 
 const liveData = new LiveDataManager(() => {
   const flightInfo = liveData.getFlightStatus();
-  hud.setLiveInfo(liveData.getWeather(), flightInfo, liveData.isLiveFlightsEnabled());
+  const weather = liveData.getWeather();
+  if (weather && !rainManualOverride) {
+    rainEnabled = weather.weatherCode >= 51;
+    immersiveWorld?.setRainEnabled(rainEnabled);
+  }
+  hud.setLiveInfo(weather, flightInfo, liveData.isLiveFlightsEnabled());
   if (flightInfo.status === 'live' && !notifiedLiveOnce) {
     notifiedLiveOnce = true;
-    hud.showToast(`✈️ ${flightInfo.source}: ${flightInfo.count} máy bay thật quanh TP.HCM`);
+    hud.showToast(`${flightInfo.source}: ${flightInfo.count} LIVE FLIGHTS`);
   }
 });
 
@@ -148,8 +174,7 @@ const hud = new HUD(hudContainer, initialVisibility, {
     mapController.threeLayer.setSelectedVehicle(null);
     hud.setState({ following: false });
   },
-  onStartExplore: (mode: ExploreMode) => {
-    // Release any vehicle follow lock
+  onStartExplore: async (mode: ExploreMode) => {
     selectedVehicleId = null;
     following = false;
     mapController.threeLayer.setSelectedVehicle(null);
@@ -159,28 +184,38 @@ const hud = new HUD(hudContainer, initialVisibility, {
       mapController.setVisibility(visibility);
     }
 
+    const world = await ensureImmersiveWorld();
     player.start(mode, latestVehicles);
-    immersiveWorld.setActive(mode !== 'none');
-    hud.setState({ following: false, exploreMode: mode, visibility });
+    world.setActive(mode !== 'none');
+    world.setRainEnabled(rainEnabled);
+    hud.setState({ following: false, exploreMode: mode, visibility, rainEnabled });
+
     const toastMap: Record<Exclude<ExploreMode, 'none'>, string> = {
-      drive: `${t(lang, 'modeDrive')} • WASD + Kéo chuột xoay`,
-      walk: `${t(lang, 'modeWalk')} • WASD + Kéo chuột nhìn`,
-      'metro-ride': `${t(lang, 'modeMetro')} • Kéo chuột ngắm phố`,
+      drive: `${t(lang, 'modeDrive')} • WASD + Drag`,
+      walk: `${t(lang, 'modeWalk')} • WASD + Drag`,
+      'metro-ride': `${t(lang, 'modeMetro')} • Drag to Look`,
       drone: `${t(lang, 'modeDrone')} • WASD + Space / Q`
     };
     if (mode !== 'none') hud.showToast(toastMap[mode]);
   },
   onExitExplore: () => {
     player.stop();
-    immersiveWorld.setActive(false);
+    immersiveWorld?.setActive(false);
     mapController.threeLayer.updatePlayer(null);
     hud.setState({ exploreMode: 'none' });
   },
   onSwitchMetroTrain: () => {
     const next = player.switchMetroTrain(latestVehicles);
     if (next) {
-      hud.showToast(`🚇 ${next.label} → ${next.directionLabel[lang]}`);
+      hud.showToast(`${next.label} → ${next.directionLabel[lang]}`);
     }
+  },
+  onToggleRain: () => {
+    rainManualOverride = true;
+    rainEnabled = !rainEnabled;
+    immersiveWorld?.setRainEnabled(rainEnabled);
+    hud.setState({ rainEnabled });
+    hud.showToast(rainEnabled ? (lang === 'vi' ? 'CHIỀU MƯA SÀI GÒN: BẬT' : 'SAIGON RAIN: ON') : (lang === 'vi' ? 'TRỜI TẠNH RÁO' : 'CLEAR WEATHER'));
   },
   onVirtualKey: (key, pressed) => {
     player.setVirtualInput(key, pressed);
@@ -219,7 +254,6 @@ function animate(nowMs: number): void {
   const simSec = clock.tick(nowMs);
   const liveFlights = visibility.flights ? liveData.getLiveFlightVehicles(nowMs) : null;
 
-  // Use real-time ADS-B flights when available; otherwise fall back to simulated SGN schedule
   const simVisibility = liveFlights ? { ...visibility, flights: false } : visibility;
   const simVehicles = simulator.update(simSec, simVisibility);
   const vehicles = liveFlights ? [...simVehicles, ...liveFlights] : simVehicles;
@@ -227,13 +261,11 @@ function animate(nowMs: number): void {
 
   mapController.threeLayer.updateVehicles(vehicles, visibility);
 
-  // Update interactive Explore / Pilot mode in full-screen Three.js 3D WebGL world!
   const playerPose = player.update(nowMs, vehicles);
-  if (playerPose) {
+  if (playerPose && immersiveWorld) {
     const daylight =
       themeMode === 'day' ? 1 : themeMode === 'night' ? 0 : clock.getDaylightFactor();
     immersiveWorld.render(playerPose, vehicles, daylight);
-    // Keep background map synced so exiting ESC lands seamlessly at current spot
     mapController.followPlayer(playerPose);
     hud.updatePilotTelemetry(playerPose, player.getKeyState());
   } else {
@@ -253,7 +285,6 @@ function animate(nowMs: number): void {
     }
   }
 
-  // Update auto day/night style periodically
   if (nowMs - lastThemeCheck > 1500) {
     lastThemeCheck = nowMs;
     if (themeMode === 'auto') {

@@ -2,6 +2,23 @@ import * as THREE from 'three';
 
 export type LngLatToWorld = (lng: number, lat: number, alt?: number) => THREE.Vector3;
 
+export interface LandmarkPoi {
+  nameVi: string;
+  nameEn: string;
+  lng: number;
+  lat: number;
+}
+
+export const SAIGON_LANDMARKS: LandmarkPoi[] = [
+  { nameVi: 'Landmark 81', nameEn: 'Landmark 81', lng: 106.7218, lat: 10.7949 },
+  { nameVi: 'Bitexco Tower', nameEn: 'Bitexco Tower', lng: 106.7044, lat: 10.7716 },
+  { nameVi: 'Cầu Ba Son', nameEn: 'Ba Son Bridge', lng: 106.7086, lat: 10.7785 },
+  { nameVi: 'Chợ Bến Thành', nameEn: 'Ben Thanh Market', lng: 106.6980, lat: 10.7725 },
+  { nameVi: 'Nhà thờ Đức Bà', nameEn: 'Notre-Dame Cathedral', lng: 106.6990, lat: 10.7798 },
+  { nameVi: 'Dinh Độc Lập', nameEn: 'Independence Palace', lng: 106.6953, lat: 10.7769 },
+  { nameVi: 'Cầu Sài Gòn', nameEn: 'Saigon Bridge', lng: 106.7279, lat: 10.7995 }
+];
+
 /** Procedural glowing skyscraper window texture (zero external assets, instant load) */
 function createWindowTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -225,6 +242,101 @@ function createBenThanhMarket(): THREE.Group {
   return group;
 }
 
+/** Build iconic Notre-Dame Cathedral Basilica of Saigon (twin red-brick bell towers) */
+function createNotreDameCathedral(): THREE.Group {
+  const group = new THREE.Group();
+  const brickMat = new THREE.MeshStandardMaterial({
+    color: 0xb4432c,
+    emissive: 0x7c2d12,
+    emissiveIntensity: 0.16,
+    roughness: 0.78
+  });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7 });
+
+  // Central nave
+  const nave = new THREE.Mesh(new THREE.BoxGeometry(28, 22, 68), brickMat);
+  nave.position.y = 11;
+  group.add(nave);
+
+  // Pitched nave roof
+  const naveRoof = new THREE.Mesh(new THREE.ConeGeometry(22, 10, 4), roofMat);
+  naveRoof.rotation.y = Math.PI / 4;
+  naveRoof.scale.set(0.95, 1, 2.2);
+  naveRoof.position.y = 27;
+  group.add(naveRoof);
+
+  // Iconic twin bell towers (58m) + iron spires
+  for (const x of [-10, 10]) {
+    const tower = new THREE.Mesh(new THREE.BoxGeometry(9.5, 40, 9.5), brickMat);
+    tower.position.set(x, 20, 32);
+    group.add(tower);
+
+    const spire = new THREE.Mesh(new THREE.ConeGeometry(4.5, 18, 4), roofMat);
+    spire.rotation.y = Math.PI / 4;
+    spire.position.set(x, 49, 32);
+    group.add(spire);
+  }
+
+  return group;
+}
+
+/** Build iconic Independence Palace (modernist white facade with vertical louvers & lawn) */
+function createIndependencePalace(): THREE.Group {
+  const group = new THREE.Group();
+
+  // Grand green lawn
+  const lawn = new THREE.Mesh(
+    new THREE.BoxGeometry(140, 0.4, 150),
+    new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.9 })
+  );
+  lawn.position.y = 0.2;
+  group.add(lawn);
+
+  const whiteMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    emissive: 0xe2e8f0,
+    emissiveIntensity: 0.12,
+    roughness: 0.55
+  });
+
+  // Main horizontal modernist wing
+  const mainWing = new THREE.Mesh(new THREE.BoxGeometry(82, 22, 30), whiteMat);
+  mainWing.position.set(0, 11, -12);
+  group.add(mainWing);
+
+  // Signature stone-curtain vertical louvers
+  const louverMat = new THREE.MeshStandardMaterial({ color: 0xd6d3d1, roughness: 0.65 });
+  for (let i = -8; i <= 8; i++) {
+    const louver = new THREE.Mesh(new THREE.BoxGeometry(1.4, 14, 1.5), louverMat);
+    louver.position.set(i * 4.2, 14, 3.6);
+    group.add(louver);
+  }
+
+  // Rooftop pavilion
+  const topBox = new THREE.Mesh(new THREE.BoxGeometry(28, 7, 16), whiteMat);
+  topBox.position.set(0, 25.5, -14);
+  group.add(topBox);
+
+  return group;
+}
+
+/** Build Saigon Bridge carrying traffic & Metro across the Saigon River */
+function createSaigonBridge(): THREE.Group {
+  const group = new THREE.Group();
+  const deckMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.65 });
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(36, 3.2, 420), deckMat);
+  deck.position.y = 11;
+  group.add(deck);
+
+  const railMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+  for (const x of [-17.5, 17.5]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.2, 420), railMat);
+    rail.position.set(x, 13.2, 0);
+    group.add(rail);
+  }
+  return group;
+}
+
 /** Build the entire 3D Saigon environment (river, roads, landmarks, procedural skyline & trees) */
 export function buildSaigon3DEnvironment(
   toWorld: LngLatToWorld
@@ -357,6 +469,21 @@ export function buildSaigon3DEnvironment(
   benthanh.rotation.y = -0.65;
   group.add(benthanh);
 
+  const notredame = createNotreDameCathedral();
+  notredame.position.copy(toWorld(106.6990, 10.7798, 0));
+  notredame.rotation.y = 0.72;
+  group.add(notredame);
+
+  const palace = createIndependencePalace();
+  palace.position.copy(toWorld(106.6953, 10.7769, 0));
+  palace.rotation.y = 0.72;
+  group.add(palace);
+
+  const saigonBridge = createSaigonBridge();
+  saigonBridge.position.copy(toWorld(106.7279, 10.7995, 0));
+  saigonBridge.rotation.y = 1.38;
+  group.add(saigonBridge);
+
   // 5. Dense Procedural 3D City Skyline (InstancedMesh = 1 draw call for 700+ towers!)
   const clusters: { lng: number; lat: number; radiusM: number; count: number; maxH: number }[] = [
     { lng: 106.701, lat: 10.776, radiusM: 1200, count: 240, maxH: 135 }, // District 1 CBD
@@ -387,7 +514,9 @@ export function buildSaigon3DEnvironment(
     toWorld(106.7218, 10.7949, 0),
     toWorld(106.7044, 10.7716, 0),
     toWorld(106.6980, 10.7725, 0),
-    toWorld(106.7033, 10.7745, 0)
+    toWorld(106.7033, 10.7745, 0),
+    toWorld(106.6990, 10.7798, 0),
+    toWorld(106.6953, 10.7769, 0)
   ];
 
   let idx = 0;

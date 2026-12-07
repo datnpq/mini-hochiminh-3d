@@ -7,11 +7,13 @@ import {
   createAircraftMesh,
   createAircraftShadowMesh,
   createBusMesh,
+  createDoubleDeckerBusMesh,
   createMetroCarMesh,
   createPlayerCarMesh,
   createPlayerDroneMesh,
   createPlayerWalkerMesh,
-  createWaterbusMesh
+  createWaterbusMesh,
+  disposeVehicleObject
 } from './VehicleModels';
 
 const ORIGIN_LNG = 106.706;
@@ -330,14 +332,16 @@ export class ThreeTransitLayer implements maplibregl.CustomLayerInterface {
       }
     }
 
-    // Remove stale vehicles
+    // Remove stale vehicles and properly dispose GPU resources
     for (const [id, node] of this.nodes.entries()) {
       if (!activeIds.has(id)) {
         for (const car of node.cars) {
           this.vehicleRoot.remove(car);
+          disposeVehicleObject(car);
         }
         if (node.shadow) {
           this.vehicleRoot.remove(node.shadow);
+          disposeVehicleObject(node.shadow);
         }
         this.nodes.delete(id);
       }
@@ -386,6 +390,8 @@ export class ThreeTransitLayer implements maplibregl.CustomLayerInterface {
         cars: [createAircraftMesh(v.color, v.accentColor ?? '#ffffff')],
         shadow: createAircraftShadowMesh()
       };
+    } else if (v.routeId === 'bus-city01') {
+      node = { kind: v.kind, cars: [createDoubleDeckerBusMesh()] };
     } else {
       node = { kind: v.kind, cars: [createBusMesh(v.color)] };
     }

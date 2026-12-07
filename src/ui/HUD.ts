@@ -1,7 +1,9 @@
 import { t } from '../data/i18n';
 import { CAMERA_PRESETS } from '../data/presets';
+import { SAIGON_LANDMARKS } from '../engine/ImmersiveLandmarks';
 import type { LiveFlightStatus, LiveWeather } from '../engine/LiveData';
 import type { ExploreMode, KeyState, PlayerPose } from '../engine/PlayerController';
+import { haversineMeters } from '../engine/geo';
 import type {
   ActiveVehicle,
   CameraPreset,
@@ -29,6 +31,7 @@ export interface HudCallbacks {
   onStartExplore: (mode: ExploreMode) => void;
   onExitExplore: () => void;
   onSwitchMetroTrain: () => void;
+  onToggleRain: () => void;
   onVirtualKey: (key: keyof KeyState, pressed: boolean) => void;
 }
 
@@ -63,10 +66,13 @@ export class HUD {
   private weather: LiveWeather | null = null;
   private openDrawer: 'layers' | 'cameras' | 'radar' | 'explore' | null = null;
   private exploreMode: ExploreMode = 'none';
+  private rainEnabled = false;
   private radarFilter: RadarFilter = 'metro';
   private isScrubbing = false;
   private latestVehicles: ActiveVehicle[] = [];
   private lastRadarRenderMs = 0;
+  private lastVehicleCardId: string | null = null;
+  private lastVehicleCardUpdateMs = 0;
   private toastTimer?: number;
   private prevCounts = { metro: -1, water: -1, bus: -1, flight: -1 };
 
@@ -86,6 +92,8 @@ export class HUD {
   private pilotCardEl!: HTMLElement;
   private pilotSpeedEl?: HTMLElement;
   private pilotAltEl?: HTMLElement;
+  private pilotCompassEl?: HTMLElement;
+  private pilotLandmarkEl?: HTMLElement;
   private pilotMetroInfoEl?: HTMLElement;
 
   constructor(
@@ -136,6 +144,7 @@ export class HUD {
     following?: boolean;
     visibility?: LayerVisibility;
     exploreMode?: ExploreMode;
+    rainEnabled?: boolean;
   }): void {
     if (partial.underground !== undefined) this.underground = partial.underground;
     if (partial.themeMode !== undefined) this.themeMode = partial.themeMode;
@@ -144,6 +153,7 @@ export class HUD {
     if (partial.following !== undefined) this.following = partial.following;
     if (partial.visibility !== undefined) this.visibility = { ...partial.visibility };
     if (partial.exploreMode !== undefined) this.exploreMode = partial.exploreMode;
+    if (partial.rainEnabled !== undefined) this.rainEnabled = partial.rainEnabled;
     this.render();
   }
 
@@ -160,6 +170,29 @@ export class HUD {
     if (!pose || this.exploreMode === 'none') return;
     if (this.pilotSpeedEl) this.pilotSpeedEl.textContent = String(pose.speedKmh);
     if (this.pilotAltEl) this.pilotAltEl.textContent = String(Math.round(pose.altitude));
+
+    if (this.pilotCompassEl) {
+      const deg = (Math.round((pose.bearing * 180) / Math.PI) % 360 + 360) % 360;
+      const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+      const cardinal = dirs[Math.round(deg / 45) % 8];
+      this.pilotCompassEl.textContent = `${cardinal} ${String(deg).padStart(3, '0')}°`;
+    }
+
+    if (this.pilotLandmarkEl) {
+      let nearest = SAIGON_LANDMARKS[0];
+      let bestDist = Infinity;
+      for (const lm of SAIGON_LANDMARKS) {
+        const d = haversineMeters([pose.lng, pose.lat], [lm.lng, lm.lat]);
+        if (d < bestDist) {
+          bestDist = d;
+          nearest = lm;
+        }
+      }
+      const distStr = bestDist >= 1000 ? `${(bestDist / 1000).toFixed(1)}km` : `${Math.round(bestDist)}m`;
+      const name = this.lang === 'vi' ? nearest.nameVi : nearest.nameEn;
+      this.pilotLandmarkEl.textContent = `${name} • ${distStr}`;
+    }
+
     if (this.pilotMetroInfoEl && pose.metroVehicle) {
       const mv = pose.metroVehicle;
       const stopTxt =
@@ -289,6 +322,7 @@ export class HUD {
   private renderVehicleCard(v: ActiveVehicle | null): void {
     if (!this.vehicleCardEl) return;
     if (!v) {
+      this.lastVehicleCardId = null;
       this.vehicleCardEl.classList.remove('open');
       return;
     }
@@ -326,6 +360,34 @@ export class HUD {
         ? `${Math.round(v.altitude)} m (${t(this.lang, 'undergroundShort')})`
         : `${Math.round(v.altitude)} m`;
 
+    // Fast in-place update when the same vehicle is still selected (eliminates 60fps innerHTML thrashing!)
+    if (this.lastVehicleCardId === v.id) {
+      const now = performance.now();
+      if (now - this.lastVehicleCardUpdateMs < 180) return;
+      this.lastVehicleCardUpdateMs = now;
+
+      const setText = (sel: string, val: string) => {
+        const el = this.vehicleCardEl.querySelector(sel);
+        if (el && el.textContent !== val) el.textContent = val;
+      };
+      setText('#vc-status', t(this.lang, statusKey));
+      setText('#vc-speed', `${v.speedKmh} km/h`);
+      setText('#vc-alt', altText);
+      setText('#vc-stop-label', stopLabel);
+      setText('#vc-stop-val', stopVal);
+      const fill = this.vehicleCardEl.querySelector<HTMLElement>('#vc-progress-fill');
+      if (fill) fill.style.width = `${Math.round(v.progress * 100)}%`;
+      const followBtn = this.vehicleCardEl.querySelector<HTMLElement>('[data-action="toggle-follow"]');
+      if (followBtn) {
+        followBtn.classList.toggle('active', this.following);
+        followBtn.textContent = this.following ? t(this.lang, 'following') : t(this.lang, 'follow');
+      }
+      return;
+    }
+
+    this.lastVehicleCardId = v.id;
+    this.lastVehicleCardUpdateMs = performance.now();
+
     this.vehicleCardEl.innerHTML = `
       <div class="vc-top-bar" style="background:${v.color}"></div>
       <div class="vc-inner">
@@ -346,23 +408,23 @@ export class HUD {
           </div>
           <div>
             <div class="vc-field-label">${t(this.lang, 'statusLabel')}</div>
-            <div class="vc-field-val">${t(this.lang, statusKey)}</div>
+            <div class="vc-field-val" id="vc-status">${t(this.lang, statusKey)}</div>
           </div>
           <div>
             <div class="vc-field-label">${t(this.lang, 'speedLabel')}</div>
-            <div class="vc-field-val">${v.speedKmh} km/h</div>
+            <div class="vc-field-val" id="vc-speed">${v.speedKmh} km/h</div>
           </div>
           <div>
             <div class="vc-field-label">${t(this.lang, 'altitudeLabel')}</div>
-            <div class="vc-field-val">${altText}</div>
+            <div class="vc-field-val" id="vc-alt">${altText}</div>
           </div>
         </div>
         <div>
-          <div class="vc-field-label">${stopLabel}</div>
-          <div class="vc-field-val">${stopVal}</div>
+          <div class="vc-field-label" id="vc-stop-label">${stopLabel}</div>
+          <div class="vc-field-val" id="vc-stop-val">${stopVal}</div>
         </div>
         <div class="vc-progress-track">
-          <div class="vc-progress-fill" style="width:${Math.round(v.progress * 100)}%;background:${v.color}"></div>
+          <div class="vc-progress-fill" id="vc-progress-fill" style="width:${Math.round(v.progress * 100)}%;background:${v.color}"></div>
         </div>
         <button class="vc-follow-btn ${this.following ? 'active' : ''}" data-action="toggle-follow">
           ${this.following ? t(this.lang, 'following') : t(this.lang, 'follow')}
@@ -587,7 +649,10 @@ export class HUD {
     this.pilotCardEl = this.root.querySelector('#hud-pilot-card')!;
     this.pilotSpeedEl = this.root.querySelector('#pilot-speed') ?? undefined;
     this.pilotAltEl = this.root.querySelector('#pilot-alt') ?? undefined;
+    this.pilotCompassEl = this.root.querySelector('#pilot-compass') ?? undefined;
+    this.pilotLandmarkEl = this.root.querySelector('#pilot-landmark') ?? undefined;
     this.pilotMetroInfoEl = this.root.querySelector('#pilot-metro-info') ?? undefined;
+    this.lastVehicleCardId = null;
 
     this.prevCounts = { metro: -1, water: -1, bus: -1, flight: -1 };
     this.updateLiveStripDOM();
@@ -655,6 +720,11 @@ export class HUD {
             <div><span class="pilot-num" id="pilot-alt">0</span><span class="pilot-unit">m</span></div>
           </div>
         </div>
+        <div class="pilot-compass-row">
+          <span id="pilot-compass">NE 045°</span>
+          <span id="pilot-landmark">Landmark 81</span>
+          <button class="pilot-rain-btn ${this.rainEnabled ? 'active' : ''}" data-action="toggle-rain">${this.lang === 'vi' ? 'MƯA' : 'RAIN'}</button>
+        </div>
         ${controlsHtml}
       </div>
     `;
@@ -711,6 +781,9 @@ export class HUD {
     });
     this.root.querySelector('[data-action="switch-metro"]')?.addEventListener('click', () => {
       this.cb.onSwitchMetroTrain();
+    });
+    this.root.querySelector('[data-action="toggle-rain"]')?.addEventListener('click', () => {
+      this.cb.onToggleRain();
     });
     this.root.querySelectorAll<HTMLButtonElement>('[data-vkey]').forEach((btn) => {
       const k = btn.dataset.vkey as keyof KeyState;

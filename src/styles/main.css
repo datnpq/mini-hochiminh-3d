@@ -1217,6 +1217,85 @@ body,
   background: var(--saigon-yellow);
 }
 
+/* Station Live Electronic Departure Board */
+.dep-board {
+  margin-top: 8px;
+  border-top: 1.5px solid var(--ink);
+  padding-top: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dep-board-title {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
+}
+
+.dep-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--paper-alt);
+  border: 1px solid var(--ink);
+  padding: 3px 6px;
+}
+
+.dep-dir {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 155px;
+}
+
+.dep-eta {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: var(--ink);
+  color: var(--saigon-yellow);
+  padding: 1px 5px;
+  flex-shrink: 0;
+}
+
+/* Pilot Compass & Nearest Landmark Strip */
+.pilot-compass-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: var(--paper-alt);
+  border: 1.5px solid var(--ink);
+  padding: 5px 8px;
+}
+
+.pilot-rain-btn {
+  appearance: none;
+  border: 1.5px solid var(--ink);
+  background: var(--paper-alt);
+  color: var(--ink);
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 3px 7px;
+  cursor: pointer;
+}
+
+.pilot-rain-btn.active {
+  background: var(--metro-blue);
+  color: var(--paper);
+}
+
 /* Override MapLibre Navigation Control to match Saigon Neo-Brutalist */
 .maplibregl-ctrl-group {
   border: var(--border) !important;

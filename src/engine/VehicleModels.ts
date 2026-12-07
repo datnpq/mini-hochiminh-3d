@@ -1,5 +1,34 @@
 import * as THREE from 'three';
 
+// Shared geometry cache so spawning/despawning trips never leaks GPU buffers
+const sharedGeos = new Map<string, THREE.BufferGeometry>();
+
+function cachedGeo<T extends THREE.BufferGeometry>(key: string, factory: () => T): T {
+  const existing = sharedGeos.get(key);
+  if (existing) return existing as T;
+  const created = factory();
+  created.userData.shared = true;
+  sharedGeos.set(key, created);
+  return created;
+}
+
+/** Dispose non-shared geometries & materials when a vehicle trip ends */
+export function disposeVehicleObject(obj: THREE.Object3D): void {
+  obj.traverse((child) => {
+    if (child instanceof THREE.Mesh) {
+      if (child.geometry && !child.geometry.userData?.shared) {
+        child.geometry.dispose();
+      }
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      for (const m of mats) {
+        if (m && !m.userData?.shared) {
+          m.dispose();
+        }
+      }
+    }
+  });
+}
+
 // All models are built in Three.js Y-up coordinates (meters):
 // +X = Right, +Y = Up, -Z = Forward (Nose/Front)
 
@@ -228,11 +257,80 @@ export function createBusMesh(colorHex: string): THREE.Group {
   group.add(front);
 
   // Headlights
-  const hlGeo = new THREE.BoxGeometry(0.45, 0.22, 0.12);
+  const hlGeo = cachedGeo('bus-hl', () => new THREE.BoxGeometry(0.45, 0.22, 0.12));
   const hlMat = new THREE.MeshBasicMaterial({ color: 0xfffbeb });
   for (const xPos of [-0.9, 0.9]) {
     const hl = new THREE.Mesh(hlGeo, hlMat);
     hl.position.set(xPos, 1.0, -5.65);
+    group.add(hl);
+  }
+
+  return group;
+}
+
+/** Iconic Red Saigon Hop-on Hop-off Open-Top Double-Decker Sightseeing Bus */
+export function createDoubleDeckerBusMesh(): THREE.Group {
+  const group = new THREE.Group();
+
+  const redMat = new THREE.MeshStandardMaterial({
+    color: 0xd9381e,
+    emissive: 0xd9381e,
+    emissiveIntensity: 0.22,
+    roughness: 0.35,
+    metalness: 0.18
+  });
+
+  // Lower deck
+  const lower = new THREE.Mesh(
+    cachedGeo('dd-lower', () => new THREE.BoxGeometry(2.9, 2.5, 12.0)),
+    redMat
+  );
+  lower.position.y = 1.6;
+  group.add(lower);
+
+  // Upper open-top deck railing
+  const upper = new THREE.Mesh(
+    cachedGeo('dd-upper', () => new THREE.BoxGeometry(2.85, 1.45, 11.4)),
+    redMat
+  );
+  upper.position.y = 3.55;
+  group.add(upper);
+
+  // Gold Saigon sightseeing stripe
+  const stripe = new THREE.Mesh(
+    cachedGeo('dd-stripe', () => new THREE.BoxGeometry(3.0, 0.35, 12.05)),
+    new THREE.MeshBasicMaterial({ color: 0xf2b705 })
+  );
+  stripe.position.y = 2.85;
+  group.add(stripe);
+
+  // Lower deck windows
+  const win = new THREE.Mesh(
+    cachedGeo('dd-win', () => new THREE.BoxGeometry(3.0, 0.95, 10.2)),
+    new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      emissive: 0xfef08a,
+      emissiveIntensity: 0.42,
+      roughness: 0.2
+    })
+  );
+  win.position.y = 1.95;
+  group.add(win);
+
+  // Front windshield
+  const front = new THREE.Mesh(
+    cachedGeo('dd-front', () => new THREE.BoxGeometry(2.55, 2.2, 0.16)),
+    new THREE.MeshStandardMaterial({ color: 0x020617, roughness: 0.1 })
+  );
+  front.position.set(0, 2.4, -6.02);
+  group.add(front);
+
+  // Headlights
+  const hlGeo = cachedGeo('bus-hl', () => new THREE.BoxGeometry(0.45, 0.22, 0.12));
+  const hlMat = new THREE.MeshBasicMaterial({ color: 0xfffbeb });
+  for (const xPos of [-0.95, 0.95]) {
+    const hl = new THREE.Mesh(hlGeo, hlMat);
+    hl.position.set(xPos, 0.95, -6.05);
     group.add(hl);
   }
 

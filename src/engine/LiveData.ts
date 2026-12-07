@@ -145,50 +145,56 @@ export class LiveDataManager {
   }
 
   private async fetchLiveFlights(): Promise<void> {
-    // 1. Try adsb.lol via local Vite proxy (/api/adsb/point/lat/lon/radiusNm)
-    try {
-      const res = await fetch('/api/adsb/point/10.8188/106.6519/30', {
-        signal: AbortSignal.timeout(6000)
-      });
-      if (res.ok) {
-        const json = await res.json();
-        const acList = Array.isArray(json?.ac) ? json.ac : [];
-        const parsed = this.parseAdsbLol(acList);
-        if (parsed.length > 0) {
-          this.liveAircraft = parsed;
-          this.flightStatus = 'live';
-          this.flightSourceName = 'ADS-B Live';
-          this.onStatusChange?.();
-          return;
+    const isLocalProxy =
+      window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+
+    // Only hit local Vite proxy endpoints when running on localhost; avoids 404 console spam on static GitHub Pages
+    if (isLocalProxy) {
+      // 1. Try adsb.lol via local Vite proxy (/api/adsb/point/lat/lon/radiusNm)
+      try {
+        const res = await fetch('/api/adsb/point/10.8188/106.6519/30', {
+          signal: AbortSignal.timeout(6000)
+        });
+        if (res.ok) {
+          const json = await res.json();
+          const acList = Array.isArray(json?.ac) ? json.ac : [];
+          const parsed = this.parseAdsbLol(acList);
+          if (parsed.length > 0) {
+            this.liveAircraft = parsed;
+            this.flightStatus = 'live';
+            this.flightSourceName = 'ADS-B Live';
+            this.onStatusChange?.();
+            return;
+          }
         }
+      } catch {
+        // Fall through to OpenSky
       }
-    } catch {
-      // Fall through to OpenSky
+
+      // 2. Fallback to OpenSky Network via local Vite proxy
+      try {
+        const res = await fetch(
+          '/api/opensky/states/all?lamin=10.55&lomin=106.40&lamax=11.05&lomax=106.95',
+          { signal: AbortSignal.timeout(6000) }
+        );
+        if (res.ok) {
+          const json = await res.json();
+          const states = Array.isArray(json?.states) ? json.states : [];
+          const parsed = this.parseOpenSky(states);
+          if (parsed.length > 0) {
+            this.liveAircraft = parsed;
+            this.flightStatus = 'live';
+            this.flightSourceName = 'OpenSky Live';
+            this.onStatusChange?.();
+            return;
+          }
+        }
+      } catch {
+        // Fall through to simulation
+      }
     }
 
-    // 2. Fallback to OpenSky Network via local Vite proxy
-    try {
-      const res = await fetch(
-        '/api/opensky/states/all?lamin=10.55&lomin=106.40&lamax=11.05&lomax=106.95',
-        { signal: AbortSignal.timeout(6000) }
-      );
-      if (res.ok) {
-        const json = await res.json();
-        const states = Array.isArray(json?.states) ? json.states : [];
-        const parsed = this.parseOpenSky(states);
-        if (parsed.length > 0) {
-          this.liveAircraft = parsed;
-          this.flightStatus = 'live';
-          this.flightSourceName = 'OpenSky Live';
-          this.onStatusChange?.();
-          return;
-        }
-      }
-    } catch {
-      // Fall through to simulation
-    }
-
-    // 3. Graceful fallback to timetable simulation
+    // 3. Graceful fallback to timetable simulation (clean, zero 404s on static hosting)
     this.flightStatus = 'fallback';
     this.onStatusChange?.();
   }

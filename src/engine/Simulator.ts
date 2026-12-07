@@ -75,6 +75,14 @@ function applyLateralOffset(
   return [lng + dEast / metersPerDegLng, lat + dNorth / metersPerDegLat];
 }
 
+export interface StationDeparture {
+  routeCode: string;
+  color: string;
+  direction: { vi: string; en: string };
+  etaSec: number; // 0 = boarding now
+  vehicleId: string;
+}
+
 export class TransitSimulator {
   private compiledRoutes: CompiledRoute[] = [];
   private compiledFlights: CompiledFlight[] = [];
@@ -172,6 +180,55 @@ export class TransitSimulator {
     }
 
     return vehicles;
+  }
+
+  /** Compute upcoming real-time departures at a given station (Mini Tokyo 3D departure board) */
+  getUpcomingDepartures(stationId: string, timeSec: number, limit = 4): StationDeparture[] {
+    const results: StationDeparture[] = [];
+
+    for (const cr of this.compiledRoutes) {
+      const { route } = cr;
+      const dirs: { dir: CompiledDirection; phase: number; tag: string }[] = [
+        { dir: cr.outbound, phase: 0, tag: 'OUT' },
+        { dir: cr.inbound, phase: route.headwaySec * 0.5, tag: 'IN' }
+      ];
+
+      for (const { dir, phase, tag } of dirs) {
+        const stop = dir.stops.find((s) => s.station.id === stationId);
+        if (!stop) continue;
+        // Skip terminal arrival-only stop
+        if (stop === dir.stops[dir.stops.length - 1]) continue;
+
+        const startSec = route.startHour * 3600 + phase;
+        const endSec = route.endHour * 3600;
+        const headway = route.headwaySec;
+
+        // First trip index whose departure from this station is >= timeSec - 15s
+        const rawIdx = Math.ceil((timeSec - stop.departSec - startSec) / headway);
+        const firstIdx = Math.max(0, rawIdx);
+
+        for (let k = 0; k < 2; k++) {
+          const idx = firstIdx + k;
+          const tripDep = startSec + idx * headway;
+          if (tripDep > endSec) break;
+          const arriveAtStop = tripDep + stop.arriveSec;
+          const departFromStop = tripDep + stop.departSec;
+          if (departFromStop < timeSec) continue;
+
+          const etaSec = Math.max(0, Math.round(arriveAtStop - timeSec));
+          results.push({
+            routeCode: route.code,
+            color: route.color,
+            direction: dir.directionLabel,
+            etaSec,
+            vehicleId: `${route.id}:${tag}:${idx}`
+          });
+        }
+      }
+    }
+
+    results.sort((a, b) => a.etaSec - b.etaSec);
+    return results.slice(0, limit);
   }
 
   private simulateDirection(
