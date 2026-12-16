@@ -602,7 +602,7 @@ export class ImmersiveWorld {
         .copy(pWorld)
         .addScaledVector(forward, 38)
         .add(new THREE.Vector3(0, 3.8 + this.lookPitchOffset * 25, 0));
-      targetFov = 66 + Math.min(16, (pose.speedKmh / 100) * 16);
+      targetFov = 66 + Math.min(18, (pose.speedKmh / 120) * 18);
     } else if (pose.mode === 'walk') {
       const bob = pose.speedKmh > 1 ? Math.abs(Math.sin(pose.animPhase * 9)) * 0.22 : 0;
       this.playerWalker.visible = true;

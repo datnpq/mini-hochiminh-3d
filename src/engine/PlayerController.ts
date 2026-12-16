@@ -187,10 +187,18 @@ export class PlayerController {
     const ks = this.getKeyState();
 
     if (this.mode === 'drive') {
-      const maxSpeed = ks.boost ? 28 : 18; // ~100 km/h boost, ~65 km/h cruise
-      const accel = ks.boost ? 22 : 14;
-      if (ks.forward) this.speedMs = Math.min(maxSpeed, this.speedMs + accel * dt);
-      else if (ks.backward) this.speedMs = Math.max(-7, this.speedMs - 18 * dt);
+      const maxSpeed = ks.boost ? 33.4 : 27.8; // ~120 km/h boost, ~100 km/h cruise
+      const accel = ks.boost ? 20 : 13;
+      if (ks.forward) {
+        if (this.speedMs <= maxSpeed) {
+          // Torque tapers near top speed so the last km/h feel earned
+          const headroom = Math.max(0.25, 1 - this.speedMs / maxSpeed);
+          this.speedMs = Math.min(maxSpeed, this.speedMs + accel * Math.min(1, headroom * 2.2) * dt);
+        } else {
+          // Released boost above cruise: ease back down instead of snapping
+          this.speedMs = Math.max(maxSpeed, this.speedMs - 6 * dt);
+        }
+      } else if (ks.backward) this.speedMs = Math.max(-7, this.speedMs - 18 * dt);
       else {
         // Natural rolling friction
         this.speedMs *= Math.max(0, 1 - 3.2 * dt);
@@ -199,7 +207,10 @@ export class PlayerController {
 
       const steerRate = 1.65;
       const steerDir = this.speedMs >= -0.2 ? 1 : -1;
-      const steerFactor = Math.min(1, Math.abs(this.speedMs) / 3 + 0.35);
+      const absSpeed = Math.abs(this.speedMs);
+      // Full lock at city speeds, gentler steering on the highway so 120 km/h stays controllable
+      const highSpeedDamp = absSpeed > 18 ? 1 - Math.min(0.4, (absSpeed - 18) / 40) : 1;
+      const steerFactor = Math.min(1, absSpeed / 3 + 0.35) * highSpeedDamp;
       let targetRoll = 0;
       if (ks.left) {
         this.bearing -= steerRate * steerFactor * steerDir * dt;
