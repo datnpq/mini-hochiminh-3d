@@ -108,3 +108,49 @@ test('TOURISM_POIS has unique IDs, valid HCMC coordinates, and bilingual labels'
     assert.ok(lat > 10.6 && lat < 11.0, `Unexpected lat ${lat} for ${poi.id}`);
   }
 });
+
+test('estimateBuildingHeight keeps real OSM heights and gives untagged tube houses 3–5 floors', async () => {
+  const { estimateBuildingHeight, polygonArea, DEFAULT_OSM_HEIGHT_M } = await import('../src/engine/ShophouseFacades.ts');
+  // 5 m × 20 m tube house footprint (100 m²)
+  const tube = { h: DEFAULT_OSM_HEIGHT_M, m: 0, c: [0, 0, 5, 0, 5, 20, 0, 20] };
+  assert.equal(polygonArea(tube.c), 100);
+  for (let i = 0; i < 50; i++) {
+    const h = estimateBuildingHeight(tube, i);
+    assert.ok(h >= 12 && h <= 20, `tube house ${i} height ${h}`);
+    assert.equal(h, estimateBuildingHeight(tube, i), 'deterministic');
+  }
+  const tagged = { h: 42, m: 0, c: tube.c };
+  assert.equal(estimateBuildingHeight(tagged, 3), 42);
+  const kiosk = { h: DEFAULT_OSM_HEIGHT_M, m: 0, c: [0, 0, 3, 0, 3, 3, 0, 3] };
+  assert.ok(estimateBuildingHeight(kiosk, 1) < 6);
+});
+
+test('buildShophouseGeometry splits shopfront and upper floors with outward wall normals', async () => {
+  const { buildShophouseGeometry } = await import('../src/engine/ShophouseFacades.ts');
+  const ccw = { h: 15, m: 0, c: [0, 0, 0, 10, 10, 10, 10, 0] };
+  const cw = { h: 15, m: 0, c: [0, 0, 10, 0, 10, 10, 0, 10] };
+  for (const b of [ccw, cw]) {
+    const geo = buildShophouseGeometry([b]);
+    assert.equal(geo.groups.length, 2);
+    assert.ok(geo.groups[0].count > 0 && geo.groups[1].count > 0);
+    const pos = geo.getAttribute('position');
+    const nrm = geo.getAttribute('normal');
+    for (let i = 0; i < pos.count; i++) {
+      if (nrm.getY(i) !== 0) continue; // roof
+      // Wall normal must point away from the footprint centre (5, 5)
+      const dot = (pos.getX(i) - 5) * nrm.getX(i) + (pos.getZ(i) - 5) * nrm.getZ(i);
+      assert.ok(dot > 0, 'outward facing');
+    }
+    // Triangle winding must agree with the stored normal
+    const idx = geo.getIndex();
+    const a = new THREE.Vector3(), b2 = new THREE.Vector3(), c = new THREE.Vector3();
+    for (let t = 0; t < idx.count; t += 3) {
+      a.fromBufferAttribute(pos, idx.getX(t));
+      b2.fromBufferAttribute(pos, idx.getX(t + 1));
+      c.fromBufferAttribute(pos, idx.getX(t + 2));
+      const face = new THREE.Vector3().subVectors(b2, a).cross(new THREE.Vector3().subVectors(c, a)).normalize();
+      const n = new THREE.Vector3().fromBufferAttribute(nrm, idx.getX(t));
+      assert.ok(face.dot(n) > 0.9, 'winding matches normal');
+    }
+  }
+});

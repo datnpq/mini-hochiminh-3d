@@ -1,4 +1,11 @@
 import * as THREE from 'three';
+import {
+  SHOPHOUSE_MAX_HEIGHT_M,
+  buildShophouseGeometry,
+  createShopfrontTextures,
+  createUpperFloorTextures,
+  withEstimatedHeights
+} from './ShophouseFacades.ts';
 
 export interface OsmRoad {
   /** 1 = local/minor, 2 = secondary/tertiary, 3 = primary/trunk, 4 = pedestrian plaza */
@@ -271,6 +278,7 @@ export function buildOsmUrbanMeshes(
   group: THREE.Group;
   buildingMat: THREE.MeshStandardMaterial;
   lampMat: THREE.MeshStandardMaterial;
+  shophouseMats: THREE.MeshStandardMaterial[];
 } {
   const group = new THREE.Group();
 
@@ -336,8 +344,42 @@ export function buildOsmUrbanMeshes(
   const markMesh = new THREE.Mesh(buildRibbonGeometry(laneMarkLines, true), markMat);
   group.add(markMesh);
 
-  // 4. Real OSM Extruded Buildings (1 draw call for 7,800+ Saigon buildings!)
-  const buildingGeo = buildMergedBuildings(data.buildings);
+  // 4. Real OSM footprints. Untagged heights are estimated (tube houses 3–5 floors);
+  //    towers keep the glass window style, low/mid-rise get Saigon shopfront facades.
+  const sized = withEstimatedHeights(data.buildings);
+  const towers = sized.filter((b) => b.h >= SHOPHOUSE_MAX_HEIGHT_M);
+  const shophouses = sized.filter((b) => b.h < SHOPHOUSE_MAX_HEIGHT_M);
+
+  const [shopMap, shopEmit] = createShopfrontTextures();
+  const [upperMap, upperEmit] = createUpperFloorTextures();
+  const shophouseMats = [
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      map: shopMap,
+      emissive: 0xffffff,
+      emissiveMap: shopEmit,
+      emissiveIntensity: 0.15,
+      roughness: 0.78,
+      metalness: 0.05
+    }),
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      map: upperMap,
+      emissive: 0xffffff,
+      emissiveMap: upperEmit,
+      emissiveIntensity: 0.1,
+      roughness: 0.86,
+      metalness: 0.02
+    })
+  ];
+  const shophouseMesh = new THREE.Mesh(buildShophouseGeometry(shophouses), shophouseMats);
+  shophouseMesh.castShadow = true;
+  shophouseMesh.receiveShadow = true;
+  group.add(shophouseMesh);
+
+  const buildingGeo = buildMergedBuildings(towers);
   const buildingMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
@@ -463,5 +505,5 @@ export function buildOsmUrbanMeshes(
     group.add(poles, bulbs);
   }
 
-  return { group, buildingMat, lampMat };
+  return { group, buildingMat, lampMat, shophouseMats };
 }

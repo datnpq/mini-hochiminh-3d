@@ -49,6 +49,7 @@ export class ImmersiveWorld {
   private winMat: THREE.MeshStandardMaterial;
   private osmBuildingMat?: THREE.MeshStandardMaterial;
   private osmLampMat?: THREE.MeshStandardMaterial;
+  private osmShopMats: THREE.MeshStandardMaterial[] = [];
   private poiBeacons: { mesh: THREE.Mesh; baseY: number; phase: number }[] = [];
   private skyMat: THREE.ShaderMaterial;
   private fallbackUrbanGroup: THREE.Group;
@@ -209,6 +210,7 @@ export class ImmersiveWorld {
       const built = buildOsmUrbanMeshes(data, winTex, this.waterMat);
       this.osmBuildingMat = built.buildingMat;
       this.osmLampMat = built.lampMat;
+      this.osmShopMats = built.shophouseMats;
       this.scene.add(built.group);
       this.fallbackUrbanGroup.visible = false;
     } catch {
@@ -448,6 +450,13 @@ export class ImmersiveWorld {
     return this.active;
   }
 
+  /** Shop signs & interiors light up after dusk; upper-floor windows glow softer. */
+  private setShopGlow(night: number): void {
+    const [shop, upper] = this.osmShopMats;
+    if (shop) shop.emissiveIntensity = 0.08 + night * 1.1;
+    if (upper) upper.emissiveIntensity = 0.02 + night * 0.75;
+  }
+
   private updateAtmosphere(daylightFactor: number, isUnderground: boolean): void {
     if (isUnderground) {
       const ugColor = new THREE.Color(0x040b18);
@@ -461,6 +470,7 @@ export class ImmersiveWorld {
       this.stars.visible = false;
       this.winMat.emissiveIntensity = 0.85;
       if (this.osmBuildingMat) this.osmBuildingMat.emissiveIntensity = 0.65;
+      this.setShopGlow(0.5);
       return;
     }
 
@@ -494,6 +504,7 @@ export class ImmersiveWorld {
     const winEmit = 0.16 + (1 - daylightFactor) * 0.72;
     this.winMat.emissiveIntensity = winEmit;
     if (this.osmBuildingMat) this.osmBuildingMat.emissiveIntensity = winEmit * 0.78;
+    this.setShopGlow(1 - daylightFactor);
     if (this.osmLampMat) this.osmLampMat.emissiveIntensity = 0.15 + (1 - daylightFactor) * 1.65;
     this.waterMat.emissiveIntensity = 0.14 + (1 - daylightFactor) * 0.25;
   }
