@@ -16,7 +16,8 @@ const initialVisibility: LayerVisibility = {
   flights: true,
   plannedMetro: false,
   simulatePlannedMetro: false,
-  buildings3d: true
+  buildings3d: true,
+  tourismPois: true
 };
 
 let lang: Lang = 'vi';
@@ -68,6 +69,31 @@ const player = new PlayerController({
   }
 });
 
+async function startExploreMode(mode: ExploreMode, spawnCoord?: [number, number]): Promise<void> {
+  selectedVehicleId = null;
+  following = false;
+  mapController.threeLayer.setSelectedVehicle(null);
+
+  if (mode === 'metro-ride' && !visibility.metro1) {
+    visibility = { ...visibility, metro1: true };
+    mapController.setVisibility(visibility);
+  }
+
+  const world = await ensureImmersiveWorld();
+  player.start(mode, latestVehicles, spawnCoord);
+  world.setActive(mode !== 'none');
+  world.setRainEnabled(rainEnabled);
+  hud.setState({ following: false, exploreMode: mode, visibility, rainEnabled });
+
+  const toastMap: Record<Exclude<ExploreMode, 'none'>, string> = {
+    drive: `${t(lang, 'modeDrive')} • WASD + Drag`,
+    walk: `${t(lang, 'modeWalk')} • WASD + Drag`,
+    'metro-ride': `${t(lang, 'modeMetro')} • Drag to Look`,
+    drone: `${t(lang, 'modeDrone')} • WASD + Space / Q`
+  };
+  if (mode !== 'none') hud.showToast(toastMap[mode]);
+}
+
 const mapController = new MapController(
   mapContainer,
   initialVisibility,
@@ -79,8 +105,16 @@ const mapController = new MapController(
     }
     mapController.threeLayer.setSelectedVehicle(selectedVehicleId);
   },
-  (stationId) => simulator.getUpcomingDepartures(stationId, clock.getSeconds(), 3)
+  (stationId) => {
+    const traffic = simulator.getSurfaceTrafficStatus(clock.getSeconds(), rainEnabled);
+    return simulator.getUpcomingDepartures(stationId, clock.getSeconds(), 3, traffic.busDelayFactor);
+  },
+  () => liveData.getWeather(),
+  (mode, coord) => {
+    void startExploreMode(mode, coord);
+  }
 );
+underground = mapController.getInitialUnderground();
 
 const liveData = new LiveDataManager(() => {
   const flightInfo = liveData.getFlightStatus();
@@ -132,6 +166,13 @@ const hud = new HUD(hudContainer, initialVisibility, {
     hud.setState({ following, underground });
     mapController.flyToPreset(preset);
   },
+  onSelectPoi: (poi) => {
+    selectedVehicleId = null;
+    following = false;
+    mapController.threeLayer.setSelectedVehicle(null);
+    hud.setState({ following: false });
+    mapController.flyToPoi(poi);
+  },
   onFocusVehicle: (vehicle) => {
     selectedVehicleId = vehicle.id;
     following = true;
@@ -174,30 +215,7 @@ const hud = new HUD(hudContainer, initialVisibility, {
     mapController.threeLayer.setSelectedVehicle(null);
     hud.setState({ following: false });
   },
-  onStartExplore: async (mode: ExploreMode) => {
-    selectedVehicleId = null;
-    following = false;
-    mapController.threeLayer.setSelectedVehicle(null);
-
-    if (mode === 'metro-ride' && !visibility.metro1) {
-      visibility = { ...visibility, metro1: true };
-      mapController.setVisibility(visibility);
-    }
-
-    const world = await ensureImmersiveWorld();
-    player.start(mode, latestVehicles);
-    world.setActive(mode !== 'none');
-    world.setRainEnabled(rainEnabled);
-    hud.setState({ following: false, exploreMode: mode, visibility, rainEnabled });
-
-    const toastMap: Record<Exclude<ExploreMode, 'none'>, string> = {
-      drive: `${t(lang, 'modeDrive')} • WASD + Drag`,
-      walk: `${t(lang, 'modeWalk')} • WASD + Drag`,
-      'metro-ride': `${t(lang, 'modeMetro')} • Drag to Look`,
-      drone: `${t(lang, 'modeDrone')} • WASD + Space / Q`
-    };
-    if (mode !== 'none') hud.showToast(toastMap[mode]);
-  },
+  onStartExplore: (mode: ExploreMode) => startExploreMode(mode),
   onExitExplore: () => {
     player.stop();
     immersiveWorld?.setActive(false);
@@ -245,6 +263,9 @@ function applyThemeAndUnderground(): void {
   );
 }
 
+if (underground) {
+  hud.setState({ underground: true });
+}
 applyThemeAndUnderground();
 liveData.start();
 
@@ -292,7 +313,8 @@ function animate(nowMs: number): void {
     }
   }
 
-  hud.updateFrame(clock.formatTime(), simSec, vehicles, selected);
+  const traffic = simulator.getSurfaceTrafficStatus(simSec, rainEnabled);
+  hud.updateFrame(clock.formatTime(), simSec, vehicles, selected, traffic);
   requestAnimationFrame(animate);
 }
 

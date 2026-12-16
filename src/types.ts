@@ -106,6 +106,20 @@ export interface LayerVisibility {
   plannedMetro: boolean;
   simulatePlannedMetro: boolean;
   buildings3d: boolean;
+  tourismPois: boolean;
+}
+
+export type TourismCategory = 'landmark' | 'park' | 'parking';
+
+export interface TourismPoi {
+  id: string;
+  category: TourismCategory;
+  name: LocalizedText;
+  description: LocalizedText;
+  hours: LocalizedText;
+  coord: [number, number]; // [lng, lat]
+  indoor: boolean;
+  district: LocalizedText;
 }
 
 export interface CameraPreset {

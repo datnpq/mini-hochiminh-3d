@@ -1,18 +1,21 @@
 import { t } from '../data/i18n';
 import { CAMERA_PRESETS } from '../data/presets';
+import { TOURISM_POIS } from '../data/tourism';
 import { SAIGON_LANDMARKS } from '../engine/ImmersiveLandmarks';
 import type { LiveFlightStatus, LiveWeather } from '../engine/LiveData';
 import type { ExploreMode, KeyState, PlayerPose } from '../engine/PlayerController';
+import type { SurfaceTrafficStatus } from '../engine/Simulator';
 import { haversineMeters } from '../engine/geo';
 import type {
   ActiveVehicle,
   CameraPreset,
   Lang,
   LayerVisibility,
-  ThemeMode
+  ThemeMode,
+  TourismPoi
 } from '../types';
 
-export type RadarFilter = 'metro' | 'waterbus' | 'bus' | 'flight';
+export type RadarFilter = 'metro' | 'waterbus' | 'bus' | 'flight' | 'tourism';
 
 export interface HudCallbacks {
   onToggleUnderground: () => void;
@@ -21,6 +24,7 @@ export interface HudCallbacks {
   onVisibilityChange: (next: LayerVisibility) => void;
   onToggleLiveAdsb: (enabled: boolean) => void;
   onSelectPreset: (preset: CameraPreset) => void;
+  onSelectPoi: (poi: TourismPoi) => void;
   onFocusVehicle: (vehicle: ActiveVehicle) => void;
   onTogglePause: () => void;
   onSpeedChange: (mult: number) => void;
@@ -89,6 +93,8 @@ export class HUD {
   private toastEl!: HTMLElement;
   private liveBadgeEl!: HTMLElement;
   private weatherEl!: HTMLElement;
+  private advisoryEl!: HTMLElement;
+  private trafficEl!: HTMLElement;
   private pilotCardEl!: HTMLElement;
   private pilotSpeedEl?: HTMLElement;
   private pilotAltEl?: HTMLElement;
@@ -221,12 +227,24 @@ export class HUD {
     timeFormatted: string,
     timeSec: number,
     vehicles: ActiveVehicle[],
-    selected: ActiveVehicle | null
+    selected: ActiveVehicle | null,
+    traffic?: SurfaceTrafficStatus
   ): void {
     this.latestVehicles = vehicles;
     if (this.clockEl) this.clockEl.textContent = timeFormatted;
     if (this.sliderEl && !this.isScrubbing) {
       this.sliderEl.value = String(Math.floor(timeSec));
+    }
+
+    if (this.trafficEl && traffic) {
+      const nextText = traffic.label[this.lang];
+      const nextClass = `traffic-strip level-${traffic.level}`;
+      if (this.trafficEl.textContent !== nextText) {
+        this.trafficEl.textContent = nextText;
+      }
+      if (this.trafficEl.className !== nextClass) {
+        this.trafficEl.className = nextClass;
+      }
     }
 
     let metro = 0;
@@ -268,16 +286,75 @@ export class HUD {
     if (this.weatherEl) {
       if (this.weather) {
         this.weatherEl.style.display = 'inline-flex';
-        this.weatherEl.title = `${this.weather.label[this.lang]} • ${this.weather.windKmh} km/h • ${this.weather.humidity}%`;
-        this.weatherEl.textContent = `SGN ${this.weather.tempC}°C`;
+        const parts = [`SGN ${this.weather.tempC}°C`];
+        if (this.weather.usAqi !== null) parts.push(`AQI ${this.weather.usAqi}`);
+        if (this.weather.uvIndex !== null) parts.push(`UV ${Math.round(this.weather.uvIndex)}`);
+        const pmStr = this.weather.pm25 !== null ? ` • PM2.5 ${this.weather.pm25.toFixed(1)} µg/m³` : '';
+        this.weatherEl.title = `${this.weather.label[this.lang]} • ${this.weather.windKmh} km/h • ${this.weather.humidity}%${pmStr}`;
+        this.weatherEl.textContent = parts.join(' • ');
       } else {
         this.weatherEl.style.display = 'none';
+      }
+    }
+
+    if (this.advisoryEl) {
+      if (this.weather) {
+        this.advisoryEl.style.display = 'block';
+        this.advisoryEl.className = `advisory-strip level-${this.weather.advisory.level}`;
+        this.advisoryEl.textContent = this.weather.advisory.summary[this.lang];
+      } else {
+        this.advisoryEl.style.display = 'none';
       }
     }
   }
 
   private renderRadarList(): void {
     if (!this.radarListEl) return;
+
+    if (this.radarFilter === 'tourism') {
+      const recommendIndoor = this.weather?.advisory.recommendIndoor ?? false;
+      this.radarListEl.innerHTML = TOURISM_POIS.map((p) => {
+        const badgeColor =
+          p.category === 'landmark'
+            ? '#d9381e'
+            : p.category === 'park'
+              ? '#0f8a5f'
+              : '#7c3aed';
+        const catShort = p.category === 'landmark' ? 'POI' : p.category === 'park' ? 'PARK' : 'HUB';
+        const fitLabel = recommendIndoor
+          ? p.indoor
+            ? t(this.lang, 'poiIndoor')
+            : '!'
+          : p.indoor
+            ? t(this.lang, 'poiIndoor')
+            : t(this.lang, 'poiOutdoor');
+        return `
+          <button class="radar-item" data-poi-id="${p.id}">
+            <div class="radar-item-left">
+              <span class="vc-badge" style="background:${badgeColor};font-size:10px;padding:2px 6px">${catShort}</span>
+              <div style="min-width:0">
+                <div class="radar-item-name">${p.name[this.lang]}</div>
+                <div class="radar-item-sub">${p.district[this.lang]} • ${p.hours[this.lang]}</div>
+              </div>
+            </div>
+            <span class="radar-item-speed">${fitLabel}</span>
+          </button>
+        `;
+      }).join('');
+
+      this.radarListEl.querySelectorAll<HTMLButtonElement>('[data-poi-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const poi = TOURISM_POIS.find((p) => p.id === btn.dataset.poiId);
+          if (poi) {
+            this.openDrawer = null;
+            this.cb.onSelectPoi(poi);
+            this.render();
+          }
+        });
+      });
+      return;
+    }
+
     const filtered = this.latestVehicles.filter((v) => {
       if (this.radarFilter === 'metro') return v.kind === 'metro' || v.kind === 'future-metro';
       return v.kind === this.radarFilter;
@@ -472,6 +549,8 @@ export class HUD {
             <span class="live-badge sim" id="hud-live-badge"></span>
             <span class="weather-pill" id="hud-weather" style="display:none"></span>
           </div>
+          <div class="advisory-strip" id="hud-advisory" style="display:none"></div>
+          <div class="traffic-strip level-smooth" id="hud-traffic"></div>
 
           <div class="stats-row">
             <button class="stat-pill" data-radar="metro">
@@ -570,6 +649,7 @@ export class HUD {
             </label>
             ${this.renderLayerToggle('plannedMetro', '#f97316', t(this.lang, 'layerPlannedMetro'))}
             ${this.renderLayerToggle('simulatePlannedMetro', '#ea580c', t(this.lang, 'layerSimPlanned'))}
+            ${this.renderLayerToggle('tourismPois', '#d9381e', t(this.lang, 'layerTourismPois'))}
             ${this.renderLayerToggle('buildings3d', '#524e46', t(this.lang, 'layerBuildings'))}
           </div>
         </div>
@@ -594,6 +674,7 @@ export class HUD {
               <button class="radar-filter-btn ${this.radarFilter === 'waterbus' ? 'active' : ''}" data-rfilter="waterbus">${t(this.lang, 'waterbus')}</button>
               <button class="radar-filter-btn ${this.radarFilter === 'bus' ? 'active' : ''}" data-rfilter="bus">${t(this.lang, 'bus')}</button>
               <button class="radar-filter-btn ${this.radarFilter === 'flight' ? 'active' : ''}" data-rfilter="flight">${t(this.lang, 'flights')}</button>
+              <button class="radar-filter-btn ${this.radarFilter === 'tourism' ? 'active' : ''}" data-rfilter="tourism">${t(this.lang, 'tourismTab')}</button>
             </div>
             <div class="radar-list" id="hud-radar-list"></div>
           </div>
@@ -646,6 +727,8 @@ export class HUD {
     this.toastEl = this.root.querySelector('#hud-toast')!;
     this.liveBadgeEl = this.root.querySelector('#hud-live-badge')!;
     this.weatherEl = this.root.querySelector('#hud-weather')!;
+    this.advisoryEl = this.root.querySelector('#hud-advisory')!;
+    this.trafficEl = this.root.querySelector('#hud-traffic')!;
     this.pilotCardEl = this.root.querySelector('#hud-pilot-card')!;
     this.pilotSpeedEl = this.root.querySelector('#pilot-speed') ?? undefined;
     this.pilotAltEl = this.root.querySelector('#pilot-alt') ?? undefined;

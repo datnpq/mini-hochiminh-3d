@@ -20,7 +20,7 @@ export const SAIGON_LANDMARKS: LandmarkPoi[] = [
 ];
 
 /** Procedural glowing skyscraper window texture (zero external assets, instant load) */
-function createWindowTexture(): THREE.CanvasTexture {
+export function createWindowTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 128;
   canvas.height = 256;
@@ -337,14 +337,65 @@ function createSaigonBridge(): THREE.Group {
   return group;
 }
 
-/** Build the entire 3D Saigon environment (river, roads, landmarks, procedural skyline & trees) */
+/** Build iconic Ho Chi Minh City 3D Hero Landmarks anchored at WGS84 coordinates */
+export function buildHeroLandmarks(
+  toWorld: LngLatToWorld,
+  winTex: THREE.CanvasTexture
+): THREE.Group {
+  const group = new THREE.Group();
+
+  const lm81 = createLandmark81(winTex);
+  lm81.position.copy(toWorld(106.7218, 10.7949, 0));
+  group.add(lm81);
+
+  const bitexco = createBitexcoTower(winTex);
+  bitexco.position.copy(toWorld(106.7044, 10.7716, 0));
+  group.add(bitexco);
+
+  const bason = createBaSonBridge();
+  bason.position.copy(toWorld(106.7086, 10.7785, 0));
+  bason.rotation.y = 0.72;
+  group.add(bason);
+
+  const benthanh = createBenThanhMarket();
+  benthanh.position.copy(toWorld(106.6980, 10.7725, 0));
+  benthanh.rotation.y = -0.65;
+  group.add(benthanh);
+
+  const notredame = createNotreDameCathedral();
+  notredame.position.copy(toWorld(106.6990, 10.7798, 0));
+  notredame.rotation.y = 0.72;
+  group.add(notredame);
+
+  const palace = createIndependencePalace();
+  palace.position.copy(toWorld(106.6953, 10.7769, 0));
+  palace.rotation.y = 0.72;
+  group.add(palace);
+
+  const saigonBridge = createSaigonBridge();
+  saigonBridge.position.copy(toWorld(106.7279, 10.7995, 0));
+  saigonBridge.rotation.y = 1.38;
+  group.add(saigonBridge);
+
+  return group;
+}
+
+/** Build the entire 3D Saigon environment (river, roads, landmarks, fallback skyline) */
 export function buildSaigon3DEnvironment(
   toWorld: LngLatToWorld
-): { group: THREE.Group; waterMat: THREE.MeshStandardMaterial; winMat: THREE.MeshStandardMaterial } {
+): {
+  group: THREE.Group;
+  fallbackUrbanGroup: THREE.Group;
+  waterMat: THREE.MeshStandardMaterial;
+  winMat: THREE.MeshStandardMaterial;
+  winTex: THREE.CanvasTexture;
+} {
   const group = new THREE.Group();
+  const fallbackUrbanGroup = new THREE.Group();
+  group.add(fallbackUrbanGroup);
   const winTex = createWindowTexture();
 
-  // 1. Ground plane with sleek urban grid
+  // 1. Ground plane
   const groundGeo = new THREE.PlaneGeometry(24000, 24000);
   groundGeo.rotateX(-Math.PI / 2);
   const groundMat = new THREE.MeshStandardMaterial({
@@ -354,12 +405,13 @@ export function buildSaigon3DEnvironment(
   });
   const ground = new THREE.Mesh(groundGeo, groundMat);
   ground.position.y = -0.3;
+  ground.receiveShadow = true;
   group.add(ground);
 
-  // Subtle glowing city grid on the ground for strong 3D spatial depth
+  // Fallback subtle grid (replaced once real OSM roads/parks load)
   const grid = new THREE.GridHelper(16000, 160, 0x334155, 0x1e293b);
   grid.position.y = -0.15;
-  group.add(grid);
+  fallbackUrbanGroup.add(grid);
 
   // 2. 3D Saigon River Ribbon following real river coordinates
   const riverCoords: [number, number][] = [
@@ -411,9 +463,9 @@ export function buildSaigon3DEnvironment(
     side: THREE.DoubleSide
   });
   const riverMesh = new THREE.Mesh(riverGeo, waterMat);
-  group.add(riverMesh);
+  fallbackUrbanGroup.add(riverMesh);
 
-  // 3. Illuminated Major Avenues (Nguyen Hue, Le Loi, Vo Nguyen Giap, Ham Nghi)
+  // 3. Illuminated Major Avenues (fallback before real OSM roads load)
   const avenues: [number, number][][] = [
     // Nguyen Hue Walking Street
     [
@@ -446,43 +498,19 @@ export function buildSaigon3DEnvironment(
       const road = new THREE.Mesh(new THREE.BoxGeometry(28, 0.35, len), roadMat);
       road.position.copy(a).add(b).multiplyScalar(0.5);
       road.lookAt(b);
-      group.add(road);
+      fallbackUrbanGroup.add(road);
     }
   }
 
-  // 4. Iconic Ho Chi Minh City Landmarks
-  const lm81 = createLandmark81(winTex);
-  lm81.position.copy(toWorld(106.7218, 10.7949, 0));
-  group.add(lm81);
-
-  const bitexco = createBitexcoTower(winTex);
-  bitexco.position.copy(toWorld(106.7044, 10.7716, 0));
-  group.add(bitexco);
-
-  const bason = createBaSonBridge();
-  bason.position.copy(toWorld(106.7086, 10.7785, 0));
-  bason.rotation.y = 0.72;
-  group.add(bason);
-
-  const benthanh = createBenThanhMarket();
-  benthanh.position.copy(toWorld(106.6980, 10.7725, 0));
-  benthanh.rotation.y = -0.65;
-  group.add(benthanh);
-
-  const notredame = createNotreDameCathedral();
-  notredame.position.copy(toWorld(106.6990, 10.7798, 0));
-  notredame.rotation.y = 0.72;
-  group.add(notredame);
-
-  const palace = createIndependencePalace();
-  palace.position.copy(toWorld(106.6953, 10.7769, 0));
-  palace.rotation.y = 0.72;
-  group.add(palace);
-
-  const saigonBridge = createSaigonBridge();
-  saigonBridge.position.copy(toWorld(106.7279, 10.7995, 0));
-  saigonBridge.rotation.y = 1.38;
-  group.add(saigonBridge);
+  // 4. Iconic Ho Chi Minh City Landmarks (always visible, shadow-casting)
+  const heroGroup = buildHeroLandmarks(toWorld, winTex);
+  heroGroup.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      obj.castShadow = true;
+      obj.receiveShadow = true;
+    }
+  });
+  group.add(heroGroup);
 
   // 5. Dense Procedural 3D City Skyline (InstancedMesh = 1 draw call for 700+ towers!)
   const clusters: { lng: number; lat: number; radiusM: number; count: number; maxH: number }[] = [
@@ -573,7 +601,7 @@ export function buildSaigon3DEnvironment(
   }
   instanced.instanceMatrix.needsUpdate = true;
   if (instanced.instanceColor) instanced.instanceColor.needsUpdate = true;
-  group.add(instanced);
+  fallbackUrbanGroup.add(instanced);
 
-  return { group, waterMat, winMat };
+  return { group, fallbackUrbanGroup, waterMat, winMat, winTex };
 }

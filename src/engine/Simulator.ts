@@ -77,10 +77,18 @@ function applyLateralOffset(
 
 export interface StationDeparture {
   routeCode: string;
+  kind: TransitRoute['kind'];
   color: string;
   direction: { vi: string; en: string };
   etaSec: number; // 0 = boarding now
+  delayed: boolean;
   vehicleId: string;
+}
+
+export interface SurfaceTrafficStatus {
+  level: 'smooth' | 'moderate' | 'congested';
+  busDelayFactor: number;
+  label: { vi: string; en: string };
 }
 
 export class TransitSimulator {
@@ -182,8 +190,61 @@ export class TransitSimulator {
     return vehicles;
   }
 
+  /** Estimate surface road congestion factor around District 1 / Binh Thanh / SGN from ICT hour & live rain */
+  getSurfaceTrafficStatus(timeSec: number, isRaining: boolean): SurfaceTrafficStatus {
+    const hour = (timeSec % 86400) / 3600;
+    const isMorningPeak = hour >= 7 && hour <= 9;
+    const isEveningPeak = hour >= 16.75 && hour <= 19;
+
+    if (isMorningPeak || isEveningPeak) {
+      return {
+        level: 'congested',
+        busDelayFactor: isRaining ? 1.55 : 1.35,
+        label: isRaining
+          ? {
+              vi: 'Kẹt xe cao điểm + Mưa • Xe buýt chậm ~55%, Metro Bến Thành thông suốt',
+              en: 'Peak Jam + Rain • Buses +55% slower, Metro Line 1 unaffected'
+            }
+          : {
+              vi: 'Cao điểm nội đô • Xe buýt chậm ~35%, ưu tiên Metro & Buýt sông',
+              en: 'Peak Corridor Traffic • Buses +35% slower, prefer Metro & Waterbus'
+            }
+      };
+    }
+
+    if (isRaining || (hour > 9 && hour < 20.5)) {
+      return {
+        level: 'moderate',
+        busDelayFactor: isRaining ? 1.25 : 1.12,
+        label: isRaining
+          ? {
+              vi: 'Đường ướt mưa • Lưu lượng chậm nhẹ (~25% trễ xe buýt)',
+              en: 'Wet Roads • Moderate slowdown (~25% bus buffer)'
+            }
+          : {
+              vi: 'Lưu lượng trung bình • Trung tâm Quận 1 di chuyển ổn định',
+              en: 'Moderate Traffic • District 1 corridors moving steadily'
+            }
+      };
+    }
+
+    return {
+      level: 'smooth',
+      busDelayFactor: 1.0,
+      label: {
+        vi: 'Giao thông thông thoáng • Di chuyển thuận lợi mọi tuyến',
+        en: 'Smooth Traffic • Clear conditions across all corridors'
+      }
+    };
+  }
+
   /** Compute upcoming real-time departures at a given station (Mini Tokyo 3D departure board) */
-  getUpcomingDepartures(stationId: string, timeSec: number, limit = 4): StationDeparture[] {
+  getUpcomingDepartures(
+    stationId: string,
+    timeSec: number,
+    limit = 4,
+    busDelayFactor = 1
+  ): StationDeparture[] {
     const results: StationDeparture[] = [];
 
     for (const cr of this.compiledRoutes) {
@@ -215,12 +276,17 @@ export class TransitSimulator {
           const departFromStop = tripDep + stop.departSec;
           if (departFromStop < timeSec) continue;
 
-          const etaSec = Math.max(0, Math.round(arriveAtStop - timeSec));
+          const baseEta = Math.max(0, arriveAtStop - timeSec);
+          const isBusDelayed = route.kind === 'bus' && busDelayFactor > 1.15 && baseEta > 15;
+          const etaSec = Math.round(isBusDelayed ? baseEta * busDelayFactor : baseEta);
+
           results.push({
             routeCode: route.code,
+            kind: route.kind,
             color: route.color,
             direction: dir.directionLabel,
             etaSec,
+            delayed: isBusDelayed,
             vehicleId: `${route.id}:${tag}:${idx}`
           });
         }

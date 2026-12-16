@@ -1,13 +1,74 @@
 import type { ActiveVehicle, FlightRoute, LocalizedText } from '../types';
 
+export type TourismAdvisoryLevel = 'good' | 'caution' | 'indoor';
+
+export interface TourismAdvisory {
+  level: TourismAdvisoryLevel;
+  summary: LocalizedText;
+  recommendIndoor: boolean;
+}
+
 export interface LiveWeather {
   tempC: number;
   humidity: number;
   windKmh: number;
+  precipitationMm: number;
   weatherCode: number;
+  pm25: number | null;
+  usAqi: number | null;
+  uvIndex: number | null;
   icon: string;
   label: LocalizedText;
+  advisory: TourismAdvisory;
   updatedAt: number;
+}
+
+/** Derive actionable outdoor/indoor tourism guidance from live weather & air quality. */
+export function computeTourismAdvisory(params: {
+  weatherCode: number;
+  precipitationMm: number;
+  usAqi: number | null;
+  uvIndex: number | null;
+}): TourismAdvisory {
+  const { weatherCode, precipitationMm, usAqi, uvIndex } = params;
+  if (weatherCode >= 51 || precipitationMm >= 0.4) {
+    return {
+      level: 'indoor',
+      recommendIndoor: true,
+      summary: {
+        vi: 'Có mưa • Ưu tiên Metro ngầm & điểm trong nhà (Bến Thành, Bảo tàng, Bitexco)',
+        en: 'Rainy • Prefer Underground Metro & indoor sights (Ben Thanh, Museums, Bitexco)'
+      }
+    };
+  }
+  if (usAqi !== null && usAqi >= 101) {
+    return {
+      level: 'indoor',
+      recommendIndoor: true,
+      summary: {
+        vi: `AQI ${usAqi} kém • Hạn chế đi bộ lâu, ưu tiên Metro & điểm tham quan có mái che`,
+        en: `Unhealthy AQI (${usAqi}) • Limit long walks, prefer Metro & indoor venues`
+      }
+    };
+  }
+  if (uvIndex !== null && uvIndex >= 7) {
+    return {
+      level: 'caution',
+      recommendIndoor: false,
+      summary: {
+        vi: `UV cao (${uvIndex.toFixed(0)}) • Nên đi Metro/Buýt, tránh nắng gắt ngoài trời`,
+        en: `High UV (${uvIndex.toFixed(0)}) • Use Metro/Bus & seek shade midday`
+      }
+    };
+  }
+  return {
+    level: 'good',
+    recommendIndoor: false,
+    summary: {
+      vi: 'Thời tiết thuận lợi • Lý tưởng đi Saigon Waterbus & Phố đi bộ Nguyễn Huệ',
+      en: 'Pleasant weather • Ideal for Saigon Waterbus & Nguyen Hue Walking Street'
+    }
+  };
 }
 
 export type LiveFlightStatus = 'connecting' | 'live' | 'fallback';
@@ -121,21 +182,50 @@ export class LiveDataManager {
 
   private async fetchWeather(): Promise<void> {
     try {
-      const url =
-        'https://api.open-meteo.com/v1/forecast?latitude=10.7769&longitude=106.7009&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&timezone=Asia%2FHo_Chi_Minh';
-      const res = await fetch(url);
-      if (!res.ok) return;
-      const data = await res.json();
+      const forecastUrl =
+        'https://api.open-meteo.com/v1/forecast?latitude=10.7769&longitude=106.7009&current=temperature_2m,relative_humidity_2m,precipitation,weather_code,wind_speed_10m&timezone=Asia%2FHo_Chi_Minh';
+      const airUrl =
+        'https://air-quality-api.open-meteo.com/v1/air-quality?latitude=10.7769&longitude=106.7009&current=pm2_5,us_aqi,uv_index';
+
+      const [forecastRes, airRes] = await Promise.allSettled([
+        fetch(forecastUrl, { signal: AbortSignal.timeout(7000) }),
+        fetch(airUrl, { signal: AbortSignal.timeout(7000) })
+      ]);
+
+      if (forecastRes.status !== 'fulfilled' || !forecastRes.value.ok) return;
+      const data = await forecastRes.value.json();
       const cur = data?.current;
       if (!cur) return;
-      const decoded = decodeWeatherCode(Number(cur.weather_code ?? 1));
+
+      let pm25: number | null = null;
+      let usAqi: number | null = null;
+      let uvIndex: number | null = null;
+      if (airRes.status === 'fulfilled' && airRes.value.ok) {
+        const airData = await airRes.value.json();
+        const airCur = airData?.current;
+        if (airCur) {
+          if (Number.isFinite(Number(airCur.pm2_5))) pm25 = Number(airCur.pm2_5);
+          if (Number.isFinite(Number(airCur.us_aqi))) usAqi = Math.round(Number(airCur.us_aqi));
+          if (Number.isFinite(Number(airCur.uv_index))) uvIndex = Number(airCur.uv_index);
+        }
+      }
+
+      const weatherCode = Number(cur.weather_code ?? 1);
+      const precipitationMm = Number(cur.precipitation ?? 0);
+      const decoded = decodeWeatherCode(weatherCode);
+
       this.weather = {
         tempC: Math.round(Number(cur.temperature_2m)),
         humidity: Math.round(Number(cur.relative_humidity_2m)),
         windKmh: Math.round(Number(cur.wind_speed_10m)),
-        weatherCode: Number(cur.weather_code ?? 1),
+        precipitationMm: Number.isFinite(precipitationMm) ? precipitationMm : 0,
+        weatherCode,
+        pm25,
+        usAqi,
+        uvIndex,
         icon: decoded.icon,
         label: decoded.label,
+        advisory: computeTourismAdvisory({ weatherCode, precipitationMm, usAqi, uvIndex }),
         updatedAt: Date.now()
       };
       this.onStatusChange?.();
@@ -144,15 +234,36 @@ export class LiveDataManager {
     }
   }
 
-  private async fetchLiveFlights(): Promise<void> {
+  private resolveProxyBase(): string | null {
     const isLocalProxy =
       window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+    if (isLocalProxy) return '';
 
-    // Only hit local Vite proxy endpoints when running on localhost; avoids 404 console spam on static GitHub Pages
-    if (isLocalProxy) {
-      // 1. Try adsb.lol via local Vite proxy (/api/adsb/point/lat/lon/radiusNm)
+    const paramProxy = new URLSearchParams(window.location.search).get('adsbProxy')?.trim();
+    const envProxy = (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+      ?.VITE_ADSB_PROXY?.trim();
+    const candidate = paramProxy || envProxy;
+    if (!candidate) return null;
+
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.origin + parsed.pathname.replace(/\/+$/, '');
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  private async fetchLiveFlights(): Promise<void> {
+    const proxyBase = this.resolveProxyBase();
+
+    // Only hit proxy endpoints on localhost or when an explicit CORS proxy URL is configured
+    if (proxyBase !== null) {
+      // 1. Try adsb.lol via proxy (/api/adsb/point/lat/lon/radiusNm)
       try {
-        const res = await fetch('/api/adsb/point/10.8188/106.6519/30', {
+        const res = await fetch(`${proxyBase}/api/adsb/point/10.8188/106.6519/30`, {
           signal: AbortSignal.timeout(6000)
         });
         if (res.ok) {
@@ -171,10 +282,10 @@ export class LiveDataManager {
         // Fall through to OpenSky
       }
 
-      // 2. Fallback to OpenSky Network via local Vite proxy
+      // 2. Fallback to OpenSky Network via proxy
       try {
         const res = await fetch(
-          '/api/opensky/states/all?lamin=10.55&lomin=106.40&lamax=11.05&lomax=106.95',
+          `${proxyBase}/api/opensky/states/all?lamin=10.55&lomin=106.40&lamax=11.05&lomax=106.95`,
           { signal: AbortSignal.timeout(6000) }
         );
         if (res.ok) {

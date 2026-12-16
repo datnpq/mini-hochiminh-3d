@@ -109,7 +109,7 @@ export class PlayerController {
     return this.mode;
   }
 
-  start(mode: ExploreMode, vehicles: ActiveVehicle[]): void {
+  start(mode: ExploreMode, vehicles: ActiveVehicle[], spawnCoord?: [number, number]): void {
     this.mode = mode;
     this.speedMs = 0;
     this.vertSpeedMs = 0;
@@ -119,21 +119,21 @@ export class PlayerController {
     this.lastMetroUnderground = null;
 
     if (mode === 'drive') {
-      // Spawn near Ben Thanh / Le Loi facing Opera House
-      this.lng = 106.6996;
-      this.lat = 10.7728;
+      // Spawn near clicked POI or Ben Thanh / Le Loi facing Opera House
+      this.lng = spawnCoord ? spawnCoord[0] : 106.6996;
+      this.lat = spawnCoord ? spawnCoord[1] : 10.7728;
       this.altitude = 0;
       this.bearing = 0.78;
     } else if (mode === 'walk') {
-      // Spawn on Nguyen Hue Walking Street facing Saigon River
-      this.lng = 106.7033;
-      this.lat = 10.7745;
+      // Spawn near clicked POI or Nguyen Hue Walking Street facing Saigon River
+      this.lng = spawnCoord ? spawnCoord[0] : 106.7033;
+      this.lat = spawnCoord ? spawnCoord[1] : 10.7745;
       this.altitude = 0;
       this.bearing = 2.35;
     } else if (mode === 'drone') {
-      // Spawn hovering over Bach Dang Pier looking toward Landmark 81
-      this.lng = 106.7085;
-      this.lat = 10.7772;
+      // Spawn hovering over clicked POI or Bach Dang Pier looking toward Landmark 81
+      this.lng = spawnCoord ? spawnCoord[0] : 106.7085;
+      this.lat = spawnCoord ? spawnCoord[1] : 10.7772;
       this.altitude = 115;
       this.bearing = 0.42;
     } else if (mode === 'metro-ride') {

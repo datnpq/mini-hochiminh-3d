@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import { METRO_LINE_1 } from '../data/metro';
+import { TOURISM_POIS } from '../data/tourism';
 import type { ActiveVehicle } from '../types';
 import { buildSaigon3DEnvironment } from './ImmersiveLandmarks';
+import { buildOsmUrbanMeshes, type OsmUrbanData } from './OsmUrbanBuilder';
+import { loadPlayerCarModel } from './PlayerCarModel';
 import type { PlayerPose } from './PlayerController';
 import {
   createAircraftMesh,
@@ -44,11 +47,17 @@ export class ImmersiveWorld {
   private rainEnabled = false;
   private waterMat: THREE.MeshStandardMaterial;
   private winMat: THREE.MeshStandardMaterial;
+  private osmBuildingMat?: THREE.MeshStandardMaterial;
+  private osmLampMat?: THREE.MeshStandardMaterial;
+  private poiBeacons: { mesh: THREE.Mesh; baseY: number; phase: number }[] = [];
+  private skyMat: THREE.ShaderMaterial;
+  private fallbackUrbanGroup: THREE.Group;
 
   private vehicleRoot = new THREE.Group();
   private vehicleNodes = new Map<string, WorldVehicleNode>();
 
   private playerCar: THREE.Group;
+  private playerCarModelRequested = false;
   private playerWalker: THREE.Group;
   private playerDrone: THREE.Group;
 
@@ -71,11 +80,13 @@ export class ImmersiveWorld {
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.className = 'immersive-canvas';
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.fog = new THREE.FogExp2(0x0f172a, 0.00024);
+    this.fog = new THREE.FogExp2(0x0f172a, 0.00022);
     this.scene.fog = this.fog;
     this.scene.background = new THREE.Color(0x0f172a);
 
@@ -86,13 +97,54 @@ export class ImmersiveWorld {
       9000
     );
 
-    // Lighting
+    // Atmospheric sky gradient dome
+    this.skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: {
+        topColor: { value: new THREE.Color(0x1d4ed8) },
+        horizonColor: { value: new THREE.Color(0x93c5fd) }
+      },
+      vertexShader: `
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 topColor;
+        uniform vec3 horizonColor;
+        varying vec3 vWorldPos;
+        void main() {
+          float h = clamp(normalize(vWorldPos).y, 0.0, 1.0);
+          gl_FragColor = vec4(mix(horizonColor, topColor, pow(h, 0.55)), 1.0);
+        }
+      `
+    });
+    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(6200, 24, 16), this.skyMat);
+    skyDome.frustumCulled = false;
+    this.scene.add(skyDome);
+
+    // Lighting + Dynamic Shadow Frustum
     this.hemiLight = new THREE.HemisphereLight(0xbae6fd, 0x1e293b, 0.95);
     this.scene.add(this.hemiLight);
 
     this.sunLight = new THREE.DirectionalLight(0xfff7ed, 1.8);
-    this.sunLight.position.set(600, 900, 400);
+    this.sunLight.position.set(420, 680, 320);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.camera.left = -520;
+    this.sunLight.shadow.camera.right = 520;
+    this.sunLight.shadow.camera.top = 520;
+    this.sunLight.shadow.camera.bottom = -520;
+    this.sunLight.shadow.camera.near = 60;
+    this.sunLight.shadow.camera.far = 1800;
+    this.sunLight.shadow.bias = -0.0006;
     this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
 
     // Twinkling starfield dome for evening/night immersion
     this.stars = this.createStarfield();
@@ -103,14 +155,20 @@ export class ImmersiveWorld {
     this.rainLines.visible = false;
     this.scene.add(this.rainLines);
 
-    // Build 3D Saigon landmarks, river, avenues & procedural skyline
+    // Build 3D Saigon landmarks + fallback skyline, then stream real OSM streets & buildings
     const env = buildSaigon3DEnvironment(lngLatAltToWorld);
     this.waterMat = env.waterMat;
     this.winMat = env.winMat;
+    this.fallbackUrbanGroup = env.fallbackUrbanGroup;
     this.scene.add(env.group);
 
-    // Build 3D Metro Line 1 elevated viaduct + glowing underground subway tunnel rings!
+    void this.loadRealOsmUrban(env.winTex);
+
+    // Build 3D Metro Line 1 elevated viaduct + glowing underground subway tunnel rings + station canopies!
     this.scene.add(this.buildMetro3DInfrastructure());
+
+    // Floating 3D Tourism & Public Utility POI beacons in the 3D world
+    this.scene.add(this.buildTourismBeacons());
 
     // Live transit vehicles root
     this.scene.add(this.vehicleRoot);
@@ -125,6 +183,37 @@ export class ImmersiveWorld {
     }
 
     this.bindEvents();
+  }
+
+  /**
+   * Lazily swaps the procedural player car for the scanned glTF model the first
+   * time drive mode is used. The procedural mesh stays as fallback if loading fails.
+   */
+  private async upgradePlayerCarModel(): Promise<void> {
+    if (this.playerCarModelRequested) return;
+    this.playerCarModelRequested = true;
+    try {
+      const model = await loadPlayerCarModel(this.renderer);
+      for (const child of this.playerCar.children) child.visible = false;
+      this.playerCar.add(model);
+    } catch (err) {
+      console.warn('[ImmersiveWorld] player car model failed to load, keeping procedural car', err);
+    }
+  }
+
+  private async loadRealOsmUrban(winTex: THREE.CanvasTexture): Promise<void> {
+    try {
+      const res = await fetch('./data/saigon-urban.json');
+      if (!res.ok) return;
+      const data = (await res.json()) as OsmUrbanData;
+      const built = buildOsmUrbanMeshes(data, winTex, this.waterMat);
+      this.osmBuildingMat = built.buildingMat;
+      this.osmLampMat = built.lampMat;
+      this.scene.add(built.group);
+      this.fallbackUrbanGroup.visible = false;
+    } catch {
+      // Keep fallback procedural skyline if offline/missing
+    }
   }
 
   private createStarfield(): THREE.Points {
@@ -189,6 +278,68 @@ export class ImmersiveWorld {
         group.add(arch);
       }
     }
+
+    // Metro Line 1 station canopies & underground entrance portals
+    const canopyMat = new THREE.MeshStandardMaterial({
+      color: 0x0284c7,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.35,
+      roughness: 0.35,
+      metalness: 0.4
+    });
+    const platformMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.65 });
+    for (const st of METRO_LINE_1.stations) {
+      const pos = lngLatAltToWorld(st.coord[0], st.coord[1], st.altitude);
+      if (st.elevationType === 'elevated') {
+        const deck = new THREE.Mesh(new THREE.BoxGeometry(16, 1.4, 46), platformMat);
+        deck.position.set(pos.x, pos.y - 0.8, pos.z);
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(18, 0.9, 48), canopyMat);
+        roof.position.set(pos.x, pos.y + 5.6, pos.z);
+        group.add(deck, roof);
+      } else {
+        // Glowing surface entrance marker above underground stations
+        const portal = new THREE.Mesh(new THREE.BoxGeometry(12, 3.2, 12), canopyMat);
+        portal.position.set(pos.x, 1.6, pos.z);
+        group.add(portal);
+      }
+    }
+
+    return group;
+  }
+
+  private buildTourismBeacons(): THREE.Group {
+    const group = new THREE.Group();
+    const diamondGeo = new THREE.OctahedronGeometry(3.2, 0);
+    const ringGeo = new THREE.RingGeometry(4.2, 5.4, 24);
+    ringGeo.rotateX(-Math.PI / 2);
+
+    TOURISM_POIS.forEach((poi, idx) => {
+      const colorHex =
+        poi.category === 'landmark'
+          ? 0xd9381e
+          : poi.category === 'park'
+            ? 0x0f8a5f
+            : 0x7c3aed;
+
+      const pos = lngLatAltToWorld(poi.coord[0], poi.coord[1], 0);
+      const baseY = poi.id === 'poi-landmark-81' ? 475 : poi.id === 'poi-bitexco' ? 275 : 42;
+
+      const diamondMat = new THREE.MeshBasicMaterial({ color: colorHex });
+      const diamond = new THREE.Mesh(diamondGeo, diamondMat);
+      diamond.position.set(pos.x, baseY, pos.z);
+      group.add(diamond);
+      this.poiBeacons.push({ mesh: diamond, baseY, phase: idx * 0.7 });
+
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.72
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.position.set(pos.x, 0.32, pos.z);
+      group.add(ring);
+    });
 
     return group;
   }
@@ -303,10 +454,13 @@ export class ImmersiveWorld {
       this.scene.background = ugColor;
       this.fog.color.copy(ugColor);
       this.fog.density = 0.0012;
+      this.skyMat.uniforms.topColor.value.copy(ugColor);
+      this.skyMat.uniforms.horizonColor.value.copy(ugColor);
       this.hemiLight.intensity = 0.7;
       this.sunLight.intensity = 0.35;
       this.stars.visible = false;
       this.winMat.emissiveIntensity = 0.85;
+      if (this.osmBuildingMat) this.osmBuildingMat.emissiveIntensity = 0.65;
       return;
     }
 
@@ -314,22 +468,34 @@ export class ImmersiveWorld {
     const sunsetSky = new THREE.Color(0x7c3f58);
     const daySky = new THREE.Color(0x60a5fa);
 
+    const nightTop = new THREE.Color(0x020617);
+    const sunsetTop = new THREE.Color(0x1e293b);
+    const dayTop = new THREE.Color(0x0284c7);
+
     const skyColor = new THREE.Color();
+    const topColor = new THREE.Color();
     if (daylightFactor < 0.5) {
       skyColor.copy(nightSky).lerp(sunsetSky, daylightFactor * 2);
+      topColor.copy(nightTop).lerp(sunsetTop, daylightFactor * 2);
     } else {
       skyColor.copy(sunsetSky).lerp(daySky, (daylightFactor - 0.5) * 2);
+      topColor.copy(sunsetTop).lerp(dayTop, (daylightFactor - 0.5) * 2);
     }
 
     this.scene.background = skyColor;
     this.fog.color.copy(skyColor);
-    this.fog.density = 0.00022;
-    this.hemiLight.intensity = 0.5 + daylightFactor * 0.85;
-    this.sunLight.intensity = 0.45 + daylightFactor * 1.65;
+    this.fog.density = 0.00018;
+    this.skyMat.uniforms.topColor.value.copy(topColor);
+    this.skyMat.uniforms.horizonColor.value.copy(skyColor);
+    this.hemiLight.intensity = 0.55 + daylightFactor * 0.85;
+    this.sunLight.intensity = 0.45 + daylightFactor * 1.75;
     this.stars.visible = daylightFactor < 0.55;
     (this.stars.material as THREE.PointsMaterial).opacity = Math.max(0, 1 - daylightFactor * 1.9);
-    this.winMat.emissiveIntensity = 0.22 + (1 - daylightFactor) * 0.78;
-    this.waterMat.emissiveIntensity = 0.18 + (1 - daylightFactor) * 0.25;
+    const winEmit = 0.16 + (1 - daylightFactor) * 0.72;
+    this.winMat.emissiveIntensity = winEmit;
+    if (this.osmBuildingMat) this.osmBuildingMat.emissiveIntensity = winEmit * 0.78;
+    if (this.osmLampMat) this.osmLampMat.emissiveIntensity = 0.15 + (1 - daylightFactor) * 1.65;
+    this.waterMat.emissiveIntensity = 0.14 + (1 - daylightFactor) * 0.25;
   }
 
   private syncVehicles(vehicles: ActiveVehicle[]): void {
@@ -408,6 +574,10 @@ export class ImmersiveWorld {
     }
 
     const pWorld = lngLatAltToWorld(pose.lng, pose.lat, pose.altitude);
+    this.sunLight.position.set(pWorld.x + 360, 620, pWorld.z + 280);
+    this.sunLight.target.position.set(pWorld.x, 0, pWorld.z);
+    this.sunLight.target.updateMatrixWorld();
+
     this.playerCar.visible = false;
     this.playerWalker.visible = false;
     this.playerDrone.visible = false;
@@ -419,6 +589,7 @@ export class ImmersiveWorld {
     let targetFov = 66;
 
     if (pose.mode === 'drive') {
+      if (!this.playerCarModelRequested) void this.upgradePlayerCarModel();
       this.playerCar.visible = true;
       this.playerCar.position.set(pWorld.x, 0.25, pWorld.z);
       this.playerCar.rotation.order = 'YXZ';
@@ -502,6 +673,12 @@ export class ImmersiveWorld {
 
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
+
+    // Gently bob & rotate 3D Tourism POI beacons
+    for (const b of this.poiBeacons) {
+      b.mesh.rotation.y = pose.animPhase * 1.4 + b.phase;
+      b.mesh.position.y = b.baseY + Math.sin(pose.animPhase * 2.2 + b.phase) * 2.4;
+    }
 
     // Animate 3D Saigon rain streaks around the camera when raining (and above ground)
     const showRain = this.rainEnabled && !isUnderground;

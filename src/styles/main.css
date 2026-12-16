@@ -160,6 +160,7 @@ body,
   top: 16px;
   left: 16px;
   min-width: 316px;
+  max-width: 368px;
   overflow: hidden;
   animation: stampDrop 0.4s var(--spring) both;
 }
@@ -272,12 +273,57 @@ body,
   align-items: center;
   gap: 5px;
   font-family: 'IBM Plex Mono', monospace;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   color: var(--ink);
   background: var(--saigon-yellow);
   border: 1.5px solid var(--ink);
-  padding: 2px 8px;
+  padding: 2px 7px;
+  white-space: nowrap;
+}
+
+.advisory-strip {
+  margin-top: 7px;
+  padding: 5px 8px;
+  border: 1.5px solid var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  background: var(--paper-alt);
+  color: var(--ink);
+}
+
+.advisory-strip.level-good {
+  background: #dcfce7;
+}
+
+.advisory-strip.level-caution {
+  background: #fef3c7;
+}
+
+.advisory-strip.level-indoor {
+  background: #fee2e2;
+}
+
+.traffic-strip {
+  margin-top: 5px;
+  padding: 4px 8px;
+  border: 1.5px solid var(--ink);
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.3;
+  background: var(--paper-alt);
+  color: var(--ink);
+}
+
+.traffic-strip.level-moderate {
+  background: #fef9c3;
+}
+
+.traffic-strip.level-congested {
+  background: var(--saigon-red);
+  color: var(--paper);
 }
 
 /* Interactive Stat Pills */
@@ -601,23 +647,25 @@ body,
 
 /* Live Radar Drawer */
 .radar-filters {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   margin-bottom: 4px;
 }
 
 .radar-filter-btn {
   appearance: none;
+  flex: 1 1 auto;
   border: 1.5px solid var(--ink);
   background: var(--paper-alt);
   color: var(--ink);
   font-family: 'IBM Plex Mono', monospace;
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
   text-transform: uppercase;
-  padding: 5px 4px;
+  padding: 5px 5px;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .radar-filter-btn.active {
@@ -1217,6 +1265,55 @@ body,
   background: var(--saigon-yellow);
 }
 
+.popup-badge-good {
+  background: #dcfce7;
+}
+
+.poi-desc {
+  margin-top: 7px;
+  font-size: 11.5px;
+  line-height: 1.38;
+  color: var(--ink);
+}
+
+.poi-hours {
+  margin-top: 4px;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.poi-actions {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.poi-action-btn {
+  appearance: none;
+  border: 1.5px solid var(--ink);
+  background: var(--saigon-yellow);
+  color: var(--ink);
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 5px 6px;
+  cursor: pointer;
+  box-shadow: 2px 2px 0 var(--ink);
+}
+
+.poi-action-btn:hover {
+  background: var(--ink);
+  color: var(--saigon-yellow);
+}
+
+.poi-action-drone {
+  background: var(--paper-alt);
+}
+
 /* Station Live Electronic Departure Board */
 .dep-board {
   margin-top: 8px;
@@ -1262,6 +1359,11 @@ body,
   color: var(--saigon-yellow);
   padding: 1px 5px;
   flex-shrink: 0;
+}
+
+.dep-eta.delayed {
+  background: var(--saigon-red);
+  color: var(--paper);
 }
 
 /* Pilot Compass & Nearest Landmark Strip */

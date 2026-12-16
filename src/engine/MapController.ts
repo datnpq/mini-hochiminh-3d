@@ -3,6 +3,7 @@ import { BUS_ROUTES } from '../data/buses';
 import { SGN_RUNWAYS } from '../data/flights';
 import { t } from '../data/i18n';
 import { METRO_LINE_1, PLANNED_METRO_LINES } from '../data/metro';
+import { TOURISM_POIS } from '../data/tourism';
 import { SAIGON_WATERBUS } from '../data/waterbus';
 import type {
   ActiveVehicle,
@@ -10,8 +11,11 @@ import type {
   Lang,
   LayerVisibility,
   Station,
+  TourismPoi,
   TransitRoute
 } from '../types';
+import { haversineMeters } from './geo';
+import type { LiveWeather } from './LiveData';
 import type { PlayerPose } from './PlayerController';
 import type { StationDeparture } from './Simulator';
 import { ThreeTransitLayer } from './ThreeLayer';
@@ -29,21 +33,30 @@ export class MapController {
   private visibility: LayerVisibility;
   private onVehicleSelect: (vehicle: ActiveVehicle | null) => void;
   private getDepartures?: (stationId: string) => StationDeparture[];
+  private getWeather?: () => LiveWeather | null;
+  private onExploreAtCoord?: (mode: 'drive' | 'drone', coord: [number, number]) => void;
   private stationPopup?: maplibregl.Popup;
   private styleLoaded = false;
+  private readonly initialHashUnderground: boolean;
 
   constructor(
     container: HTMLElement,
     initialVisibility: LayerVisibility,
     onVehicleSelect: (vehicle: ActiveVehicle | null) => void,
-    getDepartures?: (stationId: string) => StationDeparture[]
+    getDepartures?: (stationId: string) => StationDeparture[],
+    getWeather?: () => LiveWeather | null,
+    onExploreAtCoord?: (mode: 'drive' | 'drone', coord: [number, number]) => void
   ) {
     this.visibility = { ...initialVisibility };
     this.onVehicleSelect = onVehicleSelect;
     this.getDepartures = getDepartures;
+    this.getWeather = getWeather;
+    this.onExploreAtCoord = onExploreAtCoord;
     this.threeLayer = new ThreeTransitLayer();
 
     const hashView = MapController.parseUrlHash();
+    this.initialHashUnderground = Boolean(hashView?.underground);
+    this.undergroundMode = this.initialHashUnderground;
 
     this.map = new maplibregl.Map({
       container,
@@ -60,14 +73,7 @@ export class MapController {
 
     // Keep URL hash synced on map move so users can share any exact camera view!
     this.map.on('moveend', () => {
-      const c = this.map.getCenter();
-      const z = this.map.getZoom().toFixed(2);
-      const p = Math.round(this.map.getPitch());
-      const b = Math.round(this.map.getBearing());
-      const nextHash = `#${c.lat.toFixed(4)},${c.lng.toFixed(4)},${z},${p},${b}`;
-      if (window.location.hash !== nextHash) {
-        window.history.replaceState(null, '', nextHash);
-      }
+      this.syncUrlHash();
     });
 
     this.map.addControl(
@@ -110,7 +116,22 @@ export class MapController {
         return;
       }
 
-      // 3. Clicked empty map -> deselect vehicle
+      // 3. Check if user clicked a Tourism / Public Utility POI
+      if (this.map.getLayer('tourism-pois-circle')) {
+        const poiFeatures = this.map.queryRenderedFeatures(e.point, {
+          layers: ['tourism-pois-circle']
+        });
+        if (poiFeatures.length > 0) {
+          const id = String((poiFeatures[0].properties as Record<string, unknown>)?.id ?? '');
+          const poi = TOURISM_POIS.find((p) => p.id === id);
+          if (poi) {
+            this.showPoiPopup(poi);
+            return;
+          }
+        }
+      }
+
+      // 4. Clicked empty map -> deselect vehicle
       this.onVehicleSelect(null);
     });
 
@@ -120,14 +141,15 @@ export class MapController {
         this.map.getCanvas().style.cursor = 'pointer';
         return;
       }
-      const stationLayers = [
+      const interactiveLayers = [
         'metro1-stations',
         'waterbus-stations',
         'bus-stations',
-        'planned-metro-stations'
+        'planned-metro-stations',
+        'tourism-pois-circle'
       ].filter((id) => this.map.getLayer(id));
-      const features = stationLayers.length
-        ? this.map.queryRenderedFeatures(e.point, { layers: stationLayers })
+      const features = interactiveLayers.length
+        ? this.map.queryRenderedFeatures(e.point, { layers: interactiveLayers })
         : [];
       this.map.getCanvas().style.cursor = features.length > 0 ? 'pointer' : '';
     });
@@ -211,10 +233,24 @@ export class MapController {
   }
 
   private setupCustomLayers(): void {
-    // Ensure 3D buildings layer exists on dark style too
+    // Ensure 3D buildings layer exists on dark style too & avoid Z-fighting with Three.js Hero Towers (>= 250m)
     const style = this.map.getStyle();
-    const has3dBuildings = style.layers?.some((l) => l.type === 'fill-extrusion');
-    if (!has3dBuildings && style.sources && 'openmaptiles' in style.sources) {
+    const existingExtrusions = style.layers?.filter((l) => l.type === 'fill-extrusion') ?? [];
+    const supertallExclusion: maplibregl.FilterSpecification = [
+      '<',
+      ['coalesce', ['get', 'render_height'], 0],
+      250
+    ];
+
+    for (const extLayer of existingExtrusions) {
+      const prevFilter = this.map.getFilter(extLayer.id);
+      const nextFilter: maplibregl.FilterSpecification = prevFilter
+        ? (['all', prevFilter, supertallExclusion] as maplibregl.FilterSpecification)
+        : supertallExclusion;
+      this.map.setFilter(extLayer.id, nextFilter);
+    }
+
+    if (existingExtrusions.length === 0 && style.sources && 'openmaptiles' in style.sources) {
       const labelLayerId = style.layers?.find(
         (l) => l.type === 'symbol' && (l.layout as Record<string, unknown>)?.['text-field']
       )?.id;
@@ -226,6 +262,7 @@ export class MapController {
           'source-layer': 'building',
           type: 'fill-extrusion',
           minzoom: 13,
+          filter: supertallExclusion,
           paint: {
             'fill-extrusion-color': this.isDarkStyle ? '#1e293b' : '#cbd5e1',
             'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 12],
@@ -465,9 +502,78 @@ export class MapController {
       }
     });
 
+    // 5b. Tourism Landmarks, Parks & Public Parking Hubs
+    this.map.addSource('tourism-pois', {
+      type: 'geojson',
+      data: {
+        type: 'FeatureCollection',
+        features: TOURISM_POIS.map((p) => ({
+          type: 'Feature',
+          properties: {
+            id: p.id,
+            category: p.category,
+            nameVi: p.name.vi,
+            nameEn: p.name.en,
+            color:
+              p.category === 'landmark'
+                ? '#d9381e'
+                : p.category === 'park'
+                  ? '#0f8a5f'
+                  : '#7c3aed'
+          },
+          geometry: { type: 'Point', coordinates: p.coord }
+        }))
+      }
+    });
+    this.map.addLayer({
+      id: 'tourism-pois-circle',
+      type: 'circle',
+      source: 'tourism-pois',
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 4.5, 16, 8.5],
+        'circle-color': ['get', 'color'],
+        'circle-stroke-color': '#fbf7ef',
+        'circle-stroke-width': 2
+      }
+    });
+    this.map.addLayer({
+      id: 'tourism-pois-labels',
+      type: 'symbol',
+      source: 'tourism-pois',
+      minzoom: 12.6,
+      layout: {
+        'text-field': ['get', this.lang === 'vi' ? 'nameVi' : 'nameEn'],
+        'text-size': 11,
+        'text-offset': [0, 1.4],
+        'text-anchor': 'top',
+        'text-font': ['Noto Sans Bold']
+      },
+      paint: {
+        'text-color': this.isDarkStyle ? '#fde68a' : '#7f1d1d',
+        'text-halo-color': this.isDarkStyle ? '#0f172a' : '#ffffff',
+        'text-halo-width': 1.6
+      }
+    });
+
     // 6. Add Three.js 3D Vehicles & Viaducts Layer on top!
     if (!this.map.getLayer(this.threeLayer.id)) {
       this.map.addLayer(this.threeLayer);
+    }
+  }
+
+  getInitialUnderground(): boolean {
+    return this.initialHashUnderground;
+  }
+
+  private syncUrlHash(): void {
+    const c = this.map.getCenter();
+    const z = this.map.getZoom().toFixed(2);
+    const p = Math.round(this.map.getPitch());
+    const b = Math.round(this.map.getBearing());
+    const suffix = this.undergroundMode ? ';ug=1' : '';
+    const nextHash = `#${c.lat.toFixed(4)},${c.lng.toFixed(4)},${z},${p},${b}${suffix}`;
+    if (window.location.hash !== nextHash) {
+      window.history.replaceState(null, '', nextHash);
     }
   }
 
@@ -476,18 +582,37 @@ export class MapController {
     zoom: number;
     pitch: number;
     bearing: number;
+    underground: boolean;
   } | null {
     const raw = window.location.hash.replace(/^#/, '');
     if (!raw) return null;
-    const parts = raw.split(',').map(Number);
+    const [coordPart, ...flags] = raw.split(';');
+    const parts = coordPart.split(',').map(Number);
     if (parts.length < 3 || parts.some((n) => !Number.isFinite(n))) return null;
     const [lat, lng, zoom, pitch = 58, bearing = -24] = parts;
     if (lat < 10.2 || lat > 11.4 || lng < 106.1 || lng > 107.3) return null;
+    const underground = flags.some((f) => f === 'ug=1' || f === 'ug');
     return {
       center: [lng, lat],
       zoom: Math.max(10.5, Math.min(18.5, zoom)),
       pitch: Math.max(0, Math.min(75, pitch)),
-      bearing
+      bearing,
+      underground
+    };
+  }
+
+  private formatEtaBadge(dep: StationDeparture): { text: string; delayed: boolean } {
+    const text =
+      dep.etaSec <= 15
+        ? this.lang === 'vi'
+          ? 'ĐANG ĐẾN'
+          : 'NOW'
+        : dep.etaSec < 60
+          ? `${dep.etaSec}s`
+          : `${Math.ceil(dep.etaSec / 60)} ${this.lang === 'vi' ? 'phút' : 'min'}`;
+    return {
+      text: dep.delayed ? `~${text}` : text,
+      delayed: dep.delayed
     };
   }
 
@@ -516,18 +641,11 @@ export class MapController {
             ${deps
               .slice(0, 3)
               .map((d) => {
-                const etaStr =
-                  d.etaSec <= 15
-                    ? this.lang === 'vi'
-                      ? 'ĐANG ĐẾN'
-                      : 'NOW'
-                    : d.etaSec < 60
-                      ? `${d.etaSec}s`
-                      : `${Math.ceil(d.etaSec / 60)} ${this.lang === 'vi' ? 'phút' : 'min'}`;
+                const eta = this.formatEtaBadge(d);
                 return `
                   <div class="dep-row">
                     <span class="dep-dir">→ ${d.direction[this.lang]}</span>
-                    <span class="dep-eta">${etaStr}</span>
+                    <span class="dep-eta ${eta.delayed ? 'delayed' : ''}" title="${eta.delayed ? t(this.lang, 'trafficDelayedHint') : ''}">${eta.text}</span>
                   </div>
                 `;
               })
@@ -571,6 +689,7 @@ export class MapController {
   setUndergroundMode(enabled: boolean): void {
     this.undergroundMode = enabled;
     this.applyUndergroundVisuals();
+    this.syncUrlHash();
   }
 
   private applyUndergroundVisuals(): void {
@@ -622,6 +741,7 @@ export class MapController {
     toggle(['bus-line', 'bus-stations'], this.visibility.buses);
     toggle(['sgn-runways-line'], this.visibility.flights);
     toggle(['planned-metro-line', 'planned-metro-stations'], this.visibility.plannedMetro);
+    toggle(['tourism-pois-circle', 'tourism-pois-labels'], this.visibility.tourismPois);
 
     const layers = this.map.getStyle().layers ?? [];
     for (const layer of layers) {
@@ -639,11 +759,128 @@ export class MapController {
     this.lang = lang;
     if (!this.styleLoaded) return;
     const field = ['get', lang === 'vi' ? 'nameVi' : 'nameEn'];
-    for (const id of ['metro1-labels', 'waterbus-labels']) {
+    for (const id of ['metro1-labels', 'waterbus-labels', 'tourism-pois-labels']) {
       if (this.map.getLayer(id)) {
         this.map.setLayoutProperty(id, 'text-field', field);
       }
     }
+  }
+
+  flyToPoi(poi: TourismPoi): void {
+    this.map.flyTo({
+      center: poi.coord,
+      zoom: 16.0,
+      pitch: 58,
+      duration: 1200,
+      essential: true
+    });
+    this.showPoiPopup(poi);
+  }
+
+  showPoiPopup(poi: TourismPoi): void {
+    const catKey =
+      poi.category === 'landmark'
+        ? 'poiCatLandmark'
+        : poi.category === 'park'
+          ? 'poiCatPark'
+          : 'poiCatParking';
+    const catColor =
+      poi.category === 'landmark'
+        ? '#d9381e'
+        : poi.category === 'park'
+          ? '#0f8a5f'
+          : '#7c3aed';
+    const envBadge = poi.indoor ? t(this.lang, 'poiIndoor') : t(this.lang, 'poiOutdoor');
+
+    const weather = this.getWeather?.();
+    let weatherFitHtml = '';
+    if (weather) {
+      const recommendIndoor = weather.advisory.recommendIndoor;
+      const isOptimal = recommendIndoor ? poi.indoor : true;
+      const fitText = recommendIndoor && !poi.indoor
+        ? t(this.lang, 'poiWeatherCaution')
+        : t(this.lang, 'poiWeatherGood');
+      weatherFitHtml = `<span class="popup-badge ${isOptimal ? 'popup-badge-good' : 'popup-badge-planned'}">${fitText}</span>`;
+    }
+
+    // Find 2 nearest active transit stations across Metro 1, Waterbus, and Buses
+    const allRoutes: TransitRoute[] = [METRO_LINE_1, SAIGON_WATERBUS, ...BUS_ROUTES];
+    const nearby: { station: Station; route: TransitRoute; distM: number }[] = [];
+    const seenStationIds = new Set<string>();
+    for (const r of allRoutes) {
+      for (const st of r.stations) {
+        if (seenStationIds.has(st.id)) continue;
+        seenStationIds.add(st.id);
+        nearby.push({
+          station: st,
+          route: r,
+          distM: Math.round(haversineMeters(poi.coord, st.coord))
+        });
+      }
+    }
+    nearby.sort((a, b) => a.distM - b.distM);
+
+    const nearestHtml = nearby
+      .slice(0, 2)
+      .map((item) => {
+        const deps = this.getDepartures ? this.getDepartures(item.station.id) : [];
+        const nextDep = deps[0];
+        const eta = nextDep ? this.formatEtaBadge(nextDep) : { text: '—', delayed: false };
+        return `
+          <div class="dep-row">
+            <span class="dep-dir">
+              <strong style="color:${item.route.color}">${item.route.code}</strong>
+              ${item.station.name[this.lang]} (${item.distM}m)
+            </span>
+            <span class="dep-eta ${eta.delayed ? 'delayed' : ''}" title="${eta.delayed ? t(this.lang, 'trafficDelayedHint') : ''}">${eta.text}</span>
+          </div>
+        `;
+      })
+      .join('');
+
+    const html = `
+      <div class="station-popup poi-popup">
+        <div class="station-popup-header">
+          <span class="station-code" style="background:${catColor}">${t(this.lang, catKey)}</span>
+          <span class="station-name">${poi.name[this.lang]}</span>
+        </div>
+        <div class="station-popup-meta" style="flex-wrap:wrap">
+          <span class="popup-badge">${poi.district[this.lang]}</span>
+          <span class="popup-badge">${envBadge}</span>
+          ${weatherFitHtml}
+        </div>
+        <p class="poi-desc">${poi.description[this.lang]}</p>
+        <div class="poi-hours">${t(this.lang, 'poiHours')}: ${poi.hours[this.lang]}</div>
+        <div class="dep-board">
+          <div class="dep-board-title">${t(this.lang, 'poiNearestTransit')}</div>
+          ${nearestHtml}
+        </div>
+        <div class="poi-actions">
+          <button class="poi-action-btn" data-poi-explore="drive">${t(this.lang, 'poiDriveHere')}</button>
+          <button class="poi-action-btn poi-action-drone" data-poi-explore="drone">${t(this.lang, 'poiDroneHere')}</button>
+        </div>
+      </div>
+    `;
+
+    this.stationPopup?.remove();
+    this.stationPopup = new maplibregl.Popup({
+      closeButton: false,
+      offset: 14,
+      maxWidth: '300px',
+      className: 'hcmc-popup'
+    })
+      .setLngLat(poi.coord)
+      .setHTML(html)
+      .addTo(this.map);
+
+    const popupEl = this.stationPopup.getElement();
+    popupEl?.querySelectorAll<HTMLButtonElement>('[data-poi-explore]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.poiExplore as 'drive' | 'drone';
+        this.stationPopup?.remove();
+        this.onExploreAtCoord?.(mode, poi.coord);
+      });
+    });
   }
 
   flyToPreset(preset: CameraPreset): void {

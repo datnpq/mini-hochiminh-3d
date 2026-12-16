@@ -2,6 +2,7 @@ import maplibregl from 'maplibre-gl';
 import * as THREE from 'three';
 import { METRO_LINE_1, PLANNED_METRO_LINES } from '../data/metro';
 import type { ActiveVehicle, LayerVisibility, TransitRoute } from '../types';
+import { buildHeroLandmarks, createWindowTexture } from './ImmersiveLandmarks';
 import type { PlayerPose } from './PlayerController';
 import {
   createAircraftMesh,
@@ -47,6 +48,7 @@ export class ThreeTransitLayer implements maplibregl.CustomLayerInterface {
   private playerRoot = new THREE.Group();
   private metro1ViaductGroup = new THREE.Group();
   private plannedTunnelGroup = new THREE.Group();
+  private heroLandmarksGroup: THREE.Group;
   private selectionRing: THREE.Mesh;
 
   private playerCarMesh: THREE.Group;
@@ -99,6 +101,13 @@ export class ThreeTransitLayer implements maplibregl.CustomLayerInterface {
     this.selectionRing.frustumCulled = false;
     this.scene.add(this.selectionRing);
 
+    this.heroLandmarksGroup = buildHeroLandmarks(
+      (lng, lat, alt = 0) => this.lngLatAltToLocal(lng, lat, alt),
+      createWindowTexture()
+    );
+    this.disableFrustumCulling(this.heroLandmarksGroup);
+
+    this.scene.add(this.heroLandmarksGroup);
     this.scene.add(this.metro1ViaductGroup);
     this.scene.add(this.plannedTunnelGroup);
     this.scene.add(this.vehicleRoot);
@@ -258,6 +267,7 @@ export class ThreeTransitLayer implements maplibregl.CustomLayerInterface {
     this.latestVehicles = vehicles;
     this.metro1ViaductGroup.visible = visibility.metro1;
     this.plannedTunnelGroup.visible = visibility.plannedMetro;
+    this.heroLandmarksGroup.visible = visibility.buildings3d && !this.undergroundMode;
 
     const zoom = this.map ? this.map.getZoom() : 13.5;
     // Generous zoom-adaptive scaling (like mini-tokyo-3d) so 3D vehicles pop at city overview & shrink to 1:1 close-up
