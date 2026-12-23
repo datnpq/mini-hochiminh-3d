@@ -1,10 +1,12 @@
 import { t } from '../data/i18n';
+import { METRO_LINE_1 } from '../data/metro';
 import { CAMERA_PRESETS } from '../data/presets';
 import { TOURISM_POIS } from '../data/tourism';
 import { SAIGON_LANDMARKS } from '../engine/ImmersiveLandmarks';
 import type { LiveFlightStatus, LiveWeather } from '../engine/LiveData';
 import type { ExploreMode, KeyState, PlayerPose } from '../engine/PlayerController';
 import type { SurfaceTrafficStatus } from '../engine/Simulator';
+import type { TourStop } from '../engine/TourController';
 import { haversineMeters } from '../engine/geo';
 import type {
   ActiveVehicle,
@@ -16,6 +18,7 @@ import type {
 } from '../types';
 
 export type RadarFilter = 'metro' | 'waterbus' | 'bus' | 'flight' | 'tourism';
+export type SaigonEra = 2025 | 2035 | 2045;
 
 export interface HudCallbacks {
   onToggleUnderground: () => void;
@@ -36,6 +39,12 @@ export interface HudCallbacks {
   onExitExplore: () => void;
   onSwitchMetroTrain: () => void;
   onToggleRain: () => void;
+  onToggleSound: () => void;
+  onSelectEra: (era: SaigonEra) => void;
+  onToggleTour: () => void;
+  onTourNext: () => void;
+  onPlanTrip: (fromIdx: number, toIdx: number) => void;
+  onClearTrip: () => void;
   onVirtualKey: (key: keyof KeyState, pressed: boolean) => void;
 }
 
@@ -51,7 +60,9 @@ const ICON = {
   pause: `<svg class="hud-icon" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" fill="currentColor"/><rect x="14" y="4" width="4" height="16" fill="currentColor"/></svg>`,
   car: `<svg class="hud-icon" viewBox="0 0 24 24"><path d="M3 13l2-5h14l2 5v5H3v-5z"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/></svg>`,
   walk: `<svg class="hud-icon" viewBox="0 0 24 24"><circle cx="12" cy="4" r="2"/><path d="M12 7v6l3 3v5M12 13l-3 4v4M9 9h6"/></svg>`,
-  drone: `<svg class="hud-icon" viewBox="0 0 24 24"><rect x="9" y="9" width="6" height="6"/><circle cx="5" cy="5" r="3"/><circle cx="19" cy="5" r="3"/><circle cx="5" cy="19" r="3"/><circle cx="19" cy="19" r="3"/><line x1="7" y1="7" x2="9" y2="9"/><line x1="17" y1="7" x2="15" y2="9"/><line x1="7" y1="17" x2="9" y2="15"/><line x1="17" y1="17" x2="15" y2="15"/></svg>`
+  drone: `<svg class="hud-icon" viewBox="0 0 24 24"><rect x="9" y="9" width="6" height="6"/><circle cx="5" cy="5" r="3"/><circle cx="19" cy="5" r="3"/><circle cx="5" cy="19" r="3"/><circle cx="19" cy="19" r="3"/><line x1="7" y1="7" x2="9" y2="9"/><line x1="17" y1="7" x2="15" y2="9"/><line x1="7" y1="17" x2="9" y2="15"/><line x1="17" y1="17" x2="15" y2="15"/></svg>`,
+  tour: `<svg class="hud-icon" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14"/><polygon points="10 9 15 12 10 15 10 9" fill="currentColor"/></svg>`,
+  route: `<svg class="hud-icon" viewBox="0 0 24 24"><circle cx="6" cy="19" r="3"/><circle cx="18" cy="5" r="3"/><path d="M9 19h5a4 4 0 0 0 0-8h-4a4 4 0 0 1 0-8h5"/></svg>`
 };
 
 export class HUD {
@@ -68,9 +79,18 @@ export class HUD {
   private liveStatus: LiveFlightStatus = 'connecting';
   private liveFlightCount = 0;
   private weather: LiveWeather | null = null;
-  private openDrawer: 'layers' | 'cameras' | 'radar' | 'explore' | null = null;
+  private openDrawer: 'layers' | 'cameras' | 'radar' | 'explore' | 'planner' | null = null;
   private exploreMode: ExploreMode = 'none';
   private rainEnabled = false;
+  private soundEnabled = false;
+  private era: SaigonEra = 2025;
+  private tourStop: TourStop | null = null;
+  private stampStates: { name: string; collected: boolean }[] = SAIGON_LANDMARKS.map((l) => ({
+    name: l.nameVi,
+    collected: false
+  }));
+  private planFromIdx = 0;
+  private planToIdx = 13;
   private radarFilter: RadarFilter = 'metro';
   private isScrubbing = false;
   private latestVehicles: ActiveVehicle[] = [];
@@ -95,6 +115,7 @@ export class HUD {
   private weatherEl!: HTMLElement;
   private advisoryEl!: HTMLElement;
   private trafficEl!: HTMLElement;
+  private aqiEl?: HTMLElement;
   private pilotCardEl!: HTMLElement;
   private pilotSpeedEl?: HTMLElement;
   private pilotAltEl?: HTMLElement;
@@ -151,6 +172,10 @@ export class HUD {
     visibility?: LayerVisibility;
     exploreMode?: ExploreMode;
     rainEnabled?: boolean;
+    soundEnabled?: boolean;
+    era?: SaigonEra;
+    tourStop?: TourStop | null;
+    stamps?: { name: string; collected: boolean }[];
   }): void {
     if (partial.underground !== undefined) this.underground = partial.underground;
     if (partial.themeMode !== undefined) this.themeMode = partial.themeMode;
@@ -160,6 +185,10 @@ export class HUD {
     if (partial.visibility !== undefined) this.visibility = { ...partial.visibility };
     if (partial.exploreMode !== undefined) this.exploreMode = partial.exploreMode;
     if (partial.rainEnabled !== undefined) this.rainEnabled = partial.rainEnabled;
+    if (partial.soundEnabled !== undefined) this.soundEnabled = partial.soundEnabled;
+    if (partial.era !== undefined) this.era = partial.era;
+    if (partial.tourStop !== undefined) this.tourStop = partial.tourStop;
+    if (partial.stamps !== undefined) this.stampStates = partial.stamps;
     this.render();
   }
 
@@ -304,6 +333,18 @@ export class HUD {
         this.advisoryEl.textContent = this.weather.advisory.summary[this.lang];
       } else {
         this.advisoryEl.style.display = 'none';
+      }
+    }
+
+    if (this.aqiEl) {
+      if (this.weather && this.weather.usAqi !== null && this.weather.usAqi !== undefined) {
+        const aqi = this.weather.usAqi;
+        this.aqiEl.style.display = 'inline-flex';
+        this.aqiEl.className = `aqi-pill ${aqi > 100 ? 'high' : aqi > 50 ? 'mod' : ''}`;
+        this.aqiEl.title = `US AQI ${aqi}${this.weather.pm25 !== null && this.weather.pm25 !== undefined ? ` • PM2.5: ${this.weather.pm25} µg/m³` : ''}`;
+        this.aqiEl.textContent = `AQI ${aqi}`;
+      } else {
+        this.aqiEl.style.display = 'none';
       }
     }
   }
@@ -547,7 +588,10 @@ export class HUD {
         <div class="plaque-body">
           <div class="live-strip">
             <span class="live-badge sim" id="hud-live-badge"></span>
-            <span class="weather-pill" id="hud-weather" style="display:none"></span>
+            <div style="display:flex;gap:5px;align-items:center">
+              <span class="aqi-pill" id="hud-aqi" style="display:none"></span>
+              <span class="weather-pill" id="hud-weather" style="display:none"></span>
+            </div>
           </div>
           <div class="advisory-strip" id="hud-advisory" style="display:none"></div>
           <div class="traffic-strip level-smooth" id="hud-traffic"></div>
@@ -570,6 +614,19 @@ export class HUD {
               <strong id="cnt-flight">0</strong>
             </button>
           </div>
+
+          <!-- Saigon Time Machine Era Switcher -->
+          <div class="era-row">
+            <span class="era-label">${t(this.lang, 'eraLabel')} TP.HCM</span>
+            <div class="era-group">
+              ${([2025, 2035, 2045] as SaigonEra[])
+                .map(
+                  (y) =>
+                    `<button class="era-btn ${this.era === y ? 'active' : ''}" data-era="${y}">${y}</button>`
+                )
+                .join('')}
+            </div>
+          </div>
         </div>
       </div>
 
@@ -578,6 +635,12 @@ export class HUD {
         <div class="hud-card toolbar">
           <button class="tool-btn explore-highlight ${this.openDrawer === 'explore' || this.exploreMode !== 'none' ? 'active' : ''}" data-action="drawer-explore">
             ${ICON.explore}<span>${t(this.lang, 'explore')}</span>
+          </button>
+          <button class="tool-btn ${this.tourStop ? 'active' : ''}" data-action="toggle-tour">
+            ${ICON.tour}<span>${this.tourStop ? t(this.lang, 'tourStop') : t(this.lang, 'tour')}</span>
+          </button>
+          <button class="tool-btn ${this.openDrawer === 'planner' ? 'active' : ''}" data-action="drawer-planner">
+            ${ICON.route}<span>${t(this.lang, 'planner')}</span>
           </button>
           <button class="tool-btn ${this.underground ? 'active' : ''}" data-action="underground">
             ${ICON.subway}<span>${t(this.lang, 'underground')}</span>
@@ -595,6 +658,14 @@ export class HUD {
             ${ICON.camera}<span>${t(this.lang, 'cameras')}</span>
           </button>
           <button class="tool-btn" data-action="lang">${this.lang.toUpperCase()}</button>
+        </div>
+
+        <!-- Metro Line 1 Trip Planner Drawer -->
+        <div class="hud-card dropdown-panel ${this.openDrawer === 'planner' ? 'open' : ''}">
+          <div class="panel-heading">${t(this.lang, 'plannerTitle')}</div>
+          <div class="panel-body">
+            ${this.renderPlannerInner()}
+          </div>
         </div>
 
         <!-- Explore Mode Launcher Drawer -->
@@ -684,6 +755,26 @@ export class HUD {
       <!-- Bottom Left: Vehicle Inspector -->
       <div class="hud-card hud-vehicle-card" id="hud-vehicle-card"></div>
 
+      <!-- Bottom Left: 60s Cinematic Tour Postcard -->
+      <div class="hud-card hud-tour-card ${this.tourStop ? 'open' : ''}" id="hud-tour-card">
+        ${
+          this.tourStop
+            ? `
+              <div class="tour-header">
+                <span class="tour-title">${this.tourStop.title[this.lang]}</span>
+                <button class="pilot-exit-btn" data-action="toggle-tour">×</button>
+              </div>
+              <div class="tour-body">
+                <div class="tour-caption">${this.tourStop.caption[this.lang]}</div>
+                <div class="tour-actions">
+                  <button class="vc-follow-btn" data-action="tour-next">${t(this.lang, 'tourNext')}</button>
+                </div>
+              </div>
+            `
+            : ''
+        }
+      </div>
+
       <!-- Bottom Right: Active Pilot / Explore Console -->
       <div class="hud-card hud-pilot-card ${this.exploreMode !== 'none' ? 'open' : ''}" id="hud-pilot-card">
         ${this.renderPilotCardInner()}
@@ -729,6 +820,7 @@ export class HUD {
     this.weatherEl = this.root.querySelector('#hud-weather')!;
     this.advisoryEl = this.root.querySelector('#hud-advisory')!;
     this.trafficEl = this.root.querySelector('#hud-traffic')!;
+    this.aqiEl = this.root.querySelector('#hud-aqi') ?? undefined;
     this.pilotCardEl = this.root.querySelector('#hud-pilot-card')!;
     this.pilotSpeedEl = this.root.querySelector('#pilot-speed') ?? undefined;
     this.pilotAltEl = this.root.querySelector('#pilot-alt') ?? undefined;
@@ -806,9 +898,69 @@ export class HUD {
         <div class="pilot-compass-row">
           <span id="pilot-compass">NE 045°</span>
           <span id="pilot-landmark">Landmark 81</span>
-          <button class="pilot-rain-btn ${this.rainEnabled ? 'active' : ''}" data-action="toggle-rain">${this.lang === 'vi' ? 'MƯA' : 'RAIN'}</button>
+          <div style="display:flex;gap:4px">
+            <button class="pilot-rain-btn ${this.rainEnabled ? 'active' : ''}" data-action="toggle-rain">${this.lang === 'vi' ? 'MƯA' : 'RAIN'}</button>
+            <button class="pilot-rain-btn ${this.soundEnabled ? 'active' : ''}" data-action="toggle-sound">${this.soundEnabled ? 'SFX' : 'MUTE'}</button>
+          </div>
+        </div>
+        <div class="stamp-strip" title="${t(this.lang, 'stampsTitle')}">
+          <span class="vc-field-label" style="color:var(--ink)">${t(this.lang, 'stampsTitle')} ${this.stampStates.filter((s) => s.collected).length}/${this.stampStates.length}</span>
+          <div class="stamp-dots">
+            ${this.stampStates
+              .map(
+                (s) =>
+                  `<span class="stamp-dot ${s.collected ? 'collected' : ''}" title="${s.name}"></span>`
+              )
+              .join('')}
+          </div>
         </div>
         ${controlsHtml}
+      </div>
+    `;
+  }
+
+  private renderPlannerInner(): string {
+    const stations = METRO_LINE_1.stations;
+    const stops = Math.abs(this.planToIdx - this.planFromIdx);
+    const estMin = Math.max(2, Math.round(stops * 2.15));
+    // Official HURC1 Metro Line 1 cashless fare scale (6,000 - 19,000 VND / 7,000 - 20,000 cash)
+    const fareVnd = stops === 0 ? 0 : Math.min(20000, 7000 + Math.max(0, stops - 2) * 1200);
+    const fareLabel = fareVnd === 0 ? '0đ' : `${Math.round(fareVnd / 1000)}k đ`;
+
+    const opts = (selected: number) =>
+      stations
+        .map(
+          (st, idx) =>
+            `<option value="${idx}" ${idx === selected ? 'selected' : ''}>${st.code} • ${st.name[this.lang]}</option>`
+        )
+        .join('');
+
+    return `
+      <div>
+        <div class="vc-field-label">${t(this.lang, 'plannerFrom')}</div>
+        <select class="planner-select" id="planner-from">${opts(this.planFromIdx)}</select>
+      </div>
+      <div>
+        <div class="vc-field-label">${t(this.lang, 'plannerTo')}</div>
+        <select class="planner-select" id="planner-to">${opts(this.planToIdx)}</select>
+      </div>
+      <div class="planner-result">
+        <div>
+          <div class="planner-result-num">${stops}</div>
+          <div class="planner-result-lbl">${t(this.lang, 'plannerStops')}</div>
+        </div>
+        <div>
+          <div class="planner-result-num">~${estMin}</div>
+          <div class="planner-result-lbl">${t(this.lang, 'plannerMin')}</div>
+        </div>
+        <div>
+          <div class="planner-result-num">${fareLabel}</div>
+          <div class="planner-result-lbl">HURC1</div>
+        </div>
+      </div>
+      <div class="planner-actions">
+        <button class="vc-follow-btn" data-action="plan-go">${t(this.lang, 'plannerGo')}</button>
+        <button class="tool-btn" data-action="plan-clear">${t(this.lang, 'plannerClear')}</button>
       </div>
     `;
   }
@@ -867,6 +1019,42 @@ export class HUD {
     });
     this.root.querySelector('[data-action="toggle-rain"]')?.addEventListener('click', () => {
       this.cb.onToggleRain();
+    });
+    this.root.querySelector('[data-action="toggle-sound"]')?.addEventListener('click', () => {
+      this.cb.onToggleSound();
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-action="toggle-tour"]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.openDrawer = null;
+        this.cb.onToggleTour();
+      });
+    });
+    this.root.querySelector('[data-action="tour-next"]')?.addEventListener('click', () => {
+      this.cb.onTourNext();
+    });
+    this.root.querySelector('[data-action="drawer-planner"]')?.addEventListener('click', () => {
+      this.openDrawer = this.openDrawer === 'planner' ? null : 'planner';
+      this.render();
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-era]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextEra = Number(btn.dataset.era) as SaigonEra;
+        this.cb.onSelectEra(nextEra);
+      });
+    });
+    this.root.querySelector<HTMLSelectElement>('#planner-from')?.addEventListener('change', (e) => {
+      this.planFromIdx = Number((e.target as HTMLSelectElement).value);
+      this.render();
+    });
+    this.root.querySelector<HTMLSelectElement>('#planner-to')?.addEventListener('change', (e) => {
+      this.planToIdx = Number((e.target as HTMLSelectElement).value);
+      this.render();
+    });
+    this.root.querySelector('[data-action="plan-go"]')?.addEventListener('click', () => {
+      this.cb.onPlanTrip(this.planFromIdx, this.planToIdx);
+    });
+    this.root.querySelector('[data-action="plan-clear"]')?.addEventListener('click', () => {
+      this.cb.onClearTrip();
     });
     this.root.querySelectorAll<HTMLButtonElement>('[data-vkey]').forEach((btn) => {
       const k = btn.dataset.vkey as keyof KeyState;

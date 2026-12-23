@@ -559,6 +559,46 @@ export class MapController {
     if (!this.map.getLayer(this.threeLayer.id)) {
       this.map.addLayer(this.threeLayer);
     }
+
+    // 7. Metro Trip Planner Highlight Layer
+    this.map.addSource('trip-highlight', {
+      type: 'geojson',
+      data: { type: 'FeatureCollection', features: [] }
+    });
+    this.map.addLayer({
+      id: 'trip-highlight-line',
+      type: 'line',
+      source: 'trip-highlight',
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': '#f2b705',
+        'line-width': 9,
+        'line-opacity': 0.92
+      }
+    });
+  }
+
+  setTripHighlight(coords: [number, number][] | null): void {
+    const src = this.map.getSource('trip-highlight') as maplibregl.GeoJSONSource | undefined;
+    if (!src) return;
+    if (!coords || coords.length < 2) {
+      src.setData({ type: 'FeatureCollection', features: [] });
+      return;
+    }
+    src.setData({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: {},
+          geometry: { type: 'LineString', coordinates: coords }
+        }
+      ]
+    });
+    // Fit camera to show the planned Metro trip smoothly
+    const bounds = new maplibregl.LngLatBounds(coords[0], coords[0]);
+    for (const c of coords) bounds.extend(c);
+    this.map.fitBounds(bounds, { padding: 110, pitch: 55, duration: 1200, maxZoom: 15.2 });
   }
 
   getInitialUnderground(): boolean {

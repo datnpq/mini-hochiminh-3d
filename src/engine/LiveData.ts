@@ -213,7 +213,6 @@ export class LiveDataManager {
       const weatherCode = Number(cur.weather_code ?? 1);
       const precipitationMm = Number(cur.precipitation ?? 0);
       const decoded = decodeWeatherCode(weatherCode);
-
       this.weather = {
         tempC: Math.round(Number(cur.temperature_2m)),
         humidity: Math.round(Number(cur.relative_humidity_2m)),

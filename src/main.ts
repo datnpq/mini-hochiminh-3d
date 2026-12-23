@@ -1,13 +1,22 @@
 import './styles/main.css';
 import { t } from './data/i18n';
+import { METRO_LINE_1 } from './data/metro';
 import { SimClock } from './engine/Clock';
 import type { ImmersiveWorld } from './engine/ImmersiveWorld';
 import { LiveDataManager } from './engine/LiveData';
 import { MapController } from './engine/MapController';
+import { SaigonPassport } from './engine/Passport';
 import { PlayerController, type ExploreMode } from './engine/PlayerController';
 import { TransitSimulator } from './engine/Simulator';
+import { SaigonSoundscape } from './engine/Soundscape';
+import { TourController } from './engine/TourController';
 import type { ActiveVehicle, Lang, LayerVisibility, ThemeMode } from './types';
-import { HUD } from './ui/HUD';
+import { HUD, type SaigonEra } from './ui/HUD';
+
+// Clean Embed Mode support (?embed=1) for iframe embedding on blogs & news articles
+if (new URLSearchParams(window.location.search).get('embed') === '1') {
+  document.body.classList.add('embed-mode');
+}
 
 const initialVisibility: LayerVisibility = {
   metro1: true,
@@ -33,12 +42,14 @@ let latestVehicles: ActiveVehicle[] = [];
 
 const clock = new SimClock();
 const simulator = new TransitSimulator();
+const soundscape = new SaigonSoundscape();
+const passport = new SaigonPassport();
 
 const mapContainer = document.getElementById('map')!;
 const immersiveContainer = document.getElementById('immersive')!;
 const hudContainer = document.getElementById('hud')!;
 
-// Lazy-loaded only when the user actually clicks "Khám phá" (saves a 2nd WebGL context on initial load!)
+// Lazy-loaded only when the user actually clicks "Khám phá"
 let immersiveWorld: ImmersiveWorld | null = null;
 let immersiveLoading: Promise<ImmersiveWorld> | null = null;
 
@@ -52,6 +63,13 @@ async function ensureImmersiveWorld(): Promise<ImmersiveWorld> {
     });
   }
   return immersiveLoading;
+}
+
+function getStampList(): { name: string; collected: boolean }[] {
+  return passport.getAll().map((item) => ({
+    name: lang === 'vi' ? item.landmark.nameVi : item.landmark.nameEn,
+    collected: item.collected
+  }));
 }
 
 const player = new PlayerController({
@@ -70,6 +88,7 @@ const player = new PlayerController({
 });
 
 async function startExploreMode(mode: ExploreMode, spawnCoord?: [number, number]): Promise<void> {
+  tour.stop();
   selectedVehicleId = null;
   following = false;
   mapController.threeLayer.setSelectedVehicle(null);
@@ -83,7 +102,14 @@ async function startExploreMode(mode: ExploreMode, spawnCoord?: [number, number]
   player.start(mode, latestVehicles, spawnCoord);
   world.setActive(mode !== 'none');
   world.setRainEnabled(rainEnabled);
-  hud.setState({ following: false, exploreMode: mode, visibility, rainEnabled });
+  hud.setState({
+    following: false,
+    exploreMode: mode,
+    visibility,
+    rainEnabled,
+    tourStop: null,
+    stamps: getStampList()
+  });
 
   const toastMap: Record<Exclude<ExploreMode, 'none'>, string> = {
     drive: `${t(lang, 'modeDrive')} • WASD + Drag`,
@@ -93,6 +119,23 @@ async function startExploreMode(mode: ExploreMode, spawnCoord?: [number, number]
   };
   if (mode !== 'none') hud.showToast(toastMap[mode]);
 }
+
+const tour = new TourController(
+  (stop) => {
+    if (stop.preset.underground !== undefined) {
+      underground = stop.preset.underground;
+      applyThemeAndUnderground();
+    }
+    hud.setState({ underground, tourStop: stop });
+    mapController.flyToPreset(stop.preset);
+  },
+  () => {
+    underground = false;
+    applyThemeAndUnderground();
+    hud.setState({ underground, tourStop: null });
+    hud.showToast(lang === 'vi' ? 'HOÀN THÀNH TOUR SÀI GÒN 60S' : 'SAIGON 60S TOUR COMPLETE');
+  }
+);
 
 const mapController = new MapController(
   mapContainer,
@@ -146,6 +189,7 @@ const hud = new HUD(hudContainer, initialVisibility, {
     lang = lang === 'vi' ? 'en' : 'vi';
     mapController.setLang(lang);
     hud.setLang(lang);
+    hud.setState({ stamps: getStampList() });
     hud.setLiveInfo(liveData.getWeather(), liveData.getFlightStatus(), liveData.isLiveFlightsEnabled());
   },
   onVisibilityChange: (next) => {
@@ -158,12 +202,13 @@ const hud = new HUD(hudContainer, initialVisibility, {
     hud.setLiveInfo(liveData.getWeather(), liveData.getFlightStatus(), enabled);
   },
   onSelectPreset: (preset) => {
+    tour.stop();
     following = false;
     if (preset.underground !== undefined) {
       underground = preset.underground;
       applyThemeAndUnderground();
     }
-    hud.setState({ following, underground });
+    hud.setState({ following, underground, tourStop: null });
     mapController.flyToPreset(preset);
   },
   onSelectPoi: (poi) => {
@@ -174,10 +219,11 @@ const hud = new HUD(hudContainer, initialVisibility, {
     mapController.flyToPoi(poi);
   },
   onFocusVehicle: (vehicle) => {
+    tour.stop();
     selectedVehicleId = vehicle.id;
     following = true;
     mapController.threeLayer.setSelectedVehicle(vehicle.id);
-    hud.setState({ following: true });
+    hud.setState({ following: true, tourStop: null });
     hud.showToast(`${t(lang, 'toastFollow')} ${vehicle.label}`);
     mapController.map.flyTo({
       center: [vehicle.lng, vehicle.lat],
@@ -233,12 +279,86 @@ const hud = new HUD(hudContainer, initialVisibility, {
     rainEnabled = !rainEnabled;
     immersiveWorld?.setRainEnabled(rainEnabled);
     hud.setState({ rainEnabled });
-    hud.showToast(rainEnabled ? (lang === 'vi' ? 'CHIỀU MƯA SÀI GÒN: BẬT' : 'SAIGON RAIN: ON') : (lang === 'vi' ? 'TRỜI TẠNH RÁO' : 'CLEAR WEATHER'));
+    hud.showToast(
+      rainEnabled
+        ? lang === 'vi'
+          ? 'CHIỀU MƯA SÀI GÒN: BẬT'
+          : 'SAIGON RAIN: ON'
+        : lang === 'vi'
+          ? 'TRỜI TẠNH RÁO'
+          : 'CLEAR WEATHER'
+    );
+  },
+  onToggleSound: () => {
+    const enabled = soundscape.toggle();
+    hud.setState({ soundEnabled: enabled });
+    hud.showToast(enabled ? t(lang, 'soundOn') : t(lang, 'soundOff'));
+  },
+  onSelectEra: (era: SaigonEra) => {
+    if (era === 2025) {
+      visibility = { ...visibility, metro1: true, plannedMetro: false, simulatePlannedMetro: false };
+    } else if (era === 2035) {
+      visibility = { ...visibility, metro1: true, plannedMetro: true, simulatePlannedMetro: false };
+    } else {
+      visibility = { ...visibility, metro1: true, plannedMetro: true, simulatePlannedMetro: true };
+    }
+    mapController.setVisibility(visibility);
+    hud.setState({ era, visibility });
+    const msg =
+      era === 2025
+        ? lang === 'vi'
+          ? 'TP.HCM 2025 • METRO SỐ 1 VẬN HÀNH'
+          : 'HCMC 2025 • METRO LINE 1 LIVE'
+        : era === 2035
+          ? lang === 'vi'
+            ? 'TP.HCM 2035 • MỞ RỘNG MẠNG LƯỚI METRO'
+            : 'HCMC 2035 • METRO NETWORK EXPANSION'
+          : lang === 'vi'
+            ? 'TP.HCM 2045 • SIÊU ĐÔ THỊ 4 TUYẾN METRO'
+            : 'HCMC 2045 • FULL 4-LINE MEGA-METRO';
+    hud.showToast(msg);
+  },
+  onToggleTour: () => {
+    if (tour.isActive()) {
+      tour.stop();
+      hud.setState({ tourStop: null });
+    } else {
+      if (player.getMode() !== 'none') {
+        player.stop();
+        immersiveWorld?.setActive(false);
+        hud.setState({ exploreMode: 'none' });
+      }
+      selectedVehicleId = null;
+      following = false;
+      mapController.threeLayer.setSelectedVehicle(null);
+      tour.start();
+    }
+  },
+  onTourNext: () => {
+    tour.next();
+  },
+  onPlanTrip: (fromIdx, toIdx) => {
+    const stations = METRO_LINE_1.stations;
+    const lo = Math.min(fromIdx, toIdx);
+    const hi = Math.max(fromIdx, toIdx);
+    if (lo === hi) {
+      mapController.setTripHighlight(null);
+      return;
+    }
+    const coords = stations.slice(lo, hi + 1).map((s) => s.coord);
+    mapController.setTripHighlight(coords);
+    hud.showToast(`${stations[fromIdx].name[lang]} → ${stations[toIdx].name[lang]}`);
+  },
+  onClearTrip: () => {
+    mapController.setTripHighlight(null);
   },
   onVirtualKey: (key, pressed) => {
     player.setVirtualInput(key, pressed);
   }
 });
+
+// Initialize saved stamps in HUD
+hud.setState({ stamps: getStampList() });
 
 // If user manually drags the map, release follow lock smoothly
 mapController.map.on('dragstart', () => {
@@ -289,8 +409,21 @@ function animate(nowMs: number): void {
     immersiveWorld.render(playerPose, vehicles, daylight);
     mapController.followPlayer(playerPose);
     hud.updatePilotTelemetry(playerPose, player.getKeyState());
+    soundscape.update(playerPose.mode, playerPose.speedKmh, rainEnabled);
+
+    // Check Saigon 7-Landmark Stamp Passport proximity!
+    const newlyStamped = passport.checkProximity(playerPose.lng, playerPose.lat);
+    if (newlyStamped) {
+      soundscape.playStampChime();
+      hud.setState({ stamps: getStampList() });
+      const nm = lang === 'vi' ? newlyStamped.nameVi : newlyStamped.nameEn;
+      hud.showToast(
+        `${lang === 'vi' ? 'ĐÃ SƯU TẦM TEM' : 'STAMP COLLECTED'}: ${nm.toUpperCase()} (${passport.getCount()}/${passport.getTotal()})`
+      );
+    }
   } else {
     mapController.threeLayer.updatePlayer(null);
+    soundscape.update('none', 0, false);
   }
 
   let selected: ActiveVehicle | null = null;

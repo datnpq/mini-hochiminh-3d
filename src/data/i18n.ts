@@ -90,7 +90,22 @@ export const UI_TEXT: Record<Lang, Record<string, string>> = {
     exitExplore: 'Thoát (ESC)',
     switchTrain: 'Đổi tàu khác',
     boostHint: 'Shift: Tăng tốc',
-    droneAltHint: 'Space / Q: Lên / Xuống'
+    droneAltHint: 'Space / Q: Lên / Xuống',
+    tour: 'Tour 60s',
+    tourStop: 'Dừng Tour',
+    tourNext: 'Tiếp →',
+    planner: 'Lộ trình',
+    plannerTitle: 'Tra lộ trình Metro số 1',
+    plannerFrom: 'Ga đi',
+    plannerTo: 'Ga đến',
+    plannerGo: 'Xem tuyến',
+    plannerClear: 'Xóa',
+    plannerStops: 'ga',
+    plannerMin: 'phút',
+    soundOn: 'Âm: Bật',
+    soundOff: 'Âm: Tắt',
+    eraLabel: 'NĂM',
+    stampsTitle: 'TEM SÀI GÒN'
   },
   en: {
     title: 'Mini Ho Chi Minh 3D',
@@ -181,7 +196,22 @@ export const UI_TEXT: Record<Lang, Record<string, string>> = {
     exitExplore: 'Exit (ESC)',
     switchTrain: 'Switch Train',
     boostHint: 'Shift: Boost',
-    droneAltHint: 'Space / Q: Ascend / Descend'
+    droneAltHint: 'Space / Q: Ascend / Descend',
+    tour: '60s Tour',
+    tourStop: 'Stop Tour',
+    tourNext: 'Next →',
+    planner: 'Route',
+    plannerTitle: 'Metro Line 1 Trip Planner',
+    plannerFrom: 'From',
+    plannerTo: 'To',
+    plannerGo: 'Highlight',
+    plannerClear: 'Clear',
+    plannerStops: 'stops',
+    plannerMin: 'min',
+    soundOn: 'SFX: On',
+    soundOff: 'SFX: Off',
+    eraLabel: 'ERA',
+    stampsTitle: 'SAIGON STAMPS'
   }
 };
 

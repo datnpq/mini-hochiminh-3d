@@ -411,9 +411,12 @@ body,
 .toolbar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+  padding: 5px;
   background: var(--paper);
+  max-width: calc(100vw - 390px);
 }
 
 .tool-btn {
@@ -423,16 +426,16 @@ body,
   background: var(--paper-alt);
   color: var(--ink);
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.03em;
-  padding: 6px 10px;
+  letter-spacing: 0.02em;
+  padding: 5px 8px;
   border-radius: 2px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   box-shadow: var(--shadow-sm);
   transition: transform 0.1s ease, box-shadow 0.1s ease, background 0.12s ease;
   white-space: nowrap;
@@ -1396,6 +1399,212 @@ body,
 .pilot-rain-btn.active {
   background: var(--metro-blue);
   color: var(--paper);
+}
+
+/* Live AQI Pill */
+.aqi-pill {
+  display: inline-flex;
+  align-items: center;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border: 1.5px solid var(--ink);
+  background: var(--saigon-green);
+  color: var(--paper);
+}
+
+.aqi-pill.mod {
+  background: var(--saigon-yellow);
+  color: var(--ink);
+}
+
+.aqi-pill.high {
+  background: var(--saigon-red);
+  color: var(--paper);
+}
+
+/* Saigon Time Machine Era Switcher (2025 / 2035 / 2045) */
+.era-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1.5px dashed rgba(22, 22, 22, 0.25);
+}
+
+.era-label {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
+}
+
+.era-group {
+  display: flex;
+  border: 1.5px solid var(--ink);
+  background: var(--paper-alt);
+}
+
+.era-btn {
+  appearance: none;
+  border: none;
+  border-right: 1.5px solid var(--ink);
+  background: transparent;
+  color: var(--ink);
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 3px 9px;
+  cursor: pointer;
+}
+
+.era-btn:last-child {
+  border-right: none;
+}
+
+.era-btn:hover {
+  background: var(--saigon-yellow);
+}
+
+.era-btn.active {
+  background: var(--saigon-red);
+  color: var(--paper);
+}
+
+/* Metro Trip Planner Drawer */
+.planner-select {
+  width: 100%;
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 7px 8px;
+  border: 1.5px solid var(--ink);
+  background: var(--paper-alt);
+  color: var(--ink);
+  margin-top: 3px;
+}
+
+.planner-result {
+  background: var(--ink);
+  color: var(--paper);
+  border: 1.5px solid var(--ink);
+  padding: 9px 10px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  text-align: center;
+}
+
+.planner-result-num {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--saigon-yellow);
+}
+
+.planner-result-lbl {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 9px;
+  color: #cbd5e1;
+  text-transform: uppercase;
+  margin-top: 2px;
+}
+
+.planner-actions {
+  display: flex;
+  gap: 6px;
+}
+
+/* Cinematic 60s Tour Postcard */
+.hud-tour-card {
+  position: absolute;
+  bottom: 84px;
+  left: 16px;
+  width: 340px;
+  overflow: hidden;
+  display: none;
+  box-shadow: var(--shadow-lg);
+}
+
+.hud-tour-card.open {
+  display: block;
+  animation: stampDrop 0.35s var(--spring) both;
+}
+
+.tour-header {
+  background: var(--saigon-red);
+  color: var(--paper);
+  padding: 8px 12px;
+  border-bottom: var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tour-title {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.tour-body {
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.tour-caption {
+  font-size: 12.5px;
+  line-height: 1.45;
+  font-weight: 500;
+}
+
+.tour-actions {
+  display: flex;
+  gap: 6px;
+}
+
+/* Saigon 7-Landmark Stamp Passport Strip */
+.stamp-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: var(--paper-alt);
+  border: 1.5px solid var(--ink);
+  padding: 5px 8px;
+}
+
+.stamp-dots {
+  display: flex;
+  gap: 4px;
+}
+
+.stamp-dot {
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid var(--ink);
+  background: var(--paper);
+}
+
+.stamp-dot.collected {
+  background: var(--saigon-green);
+}
+
+/* Clean Embed Mode (?embed=1) */
+body.embed-mode .hud-top-right,
+body.embed-mode .hud-bottom-center,
+body.embed-mode .hud-hint,
+body.embed-mode .era-row,
+body.embed-mode .stats-row {
+  display: none !important;
 }
 
 /* Override MapLibre Navigation Control to match Saigon Neo-Brutalist */
